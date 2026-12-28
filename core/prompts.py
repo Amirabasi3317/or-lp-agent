@@ -46,34 +46,76 @@ Return ONLY a single valid JSON object (no markdown fences, no commentary outsid
 """
 
 
-def build_modeling_prompt(problem_text: str) -> str:
-    """Build the initial user prompt for modeling an LP problem."""
+def build_modeling_prompt(problem_text: str = "", *, has_images: bool = False) -> str:
+    """Build the initial user prompt for modeling an LP problem (text and/or images)."""
+    cleaned = problem_text.strip()
+    if has_images and cleaned:
+        return (
+            "Read the attached image(s) carefully together with the additional problem text/notes below, "
+            "extract all numbers, tables, and constraints accurately, model the Linear Programming problem, "
+            "and return ONLY the JSON object:\n\n"
+            f"--- PROBLEM TEXT / NOTES ---\n{cleaned}\n--- END PROBLEM TEXT ---"
+        )
+    if has_images:
+        return (
+            "Read the attached image(s) carefully (including any tables, handwritten/printed numbers, "
+            "and Persian or English text), model the Linear Programming problem shown in the image(s), "
+            "and return ONLY the JSON object."
+        )
     return (
         "Model the following Linear Programming problem carefully and return ONLY the JSON object:\n\n"
-        f"--- PROBLEM STATEMENT ---\n{problem_text.strip()}\n--- END PROBLEM STATEMENT ---"
+        f"--- PROBLEM STATEMENT ---\n{cleaned}\n--- END PROBLEM STATEMENT ---"
     )
 
 
-def build_review_prompt(problem_text: str, model: LPModel) -> str:
+def build_review_prompt(
+    problem_text: str, model: LPModel, *, has_images: bool = False
+) -> str:
     """Build the review prompt to audit a candidate LPModel."""
     model_json = model.model_dump_json(indent=2)
+    source_section = (
+        f"--- ORIGINAL PROBLEM TEXT ---\n{problem_text.strip()}\n\n"
+        if problem_text.strip()
+        else ""
+    )
+    img_note = (
+        "Compare the proposed model against the attached original problem image(s) "
+        "(checking every number, table entry, and constraint). "
+        if has_images
+        else ""
+    )
     return (
-        "Audit the following LP model against the original problem statement and return ONLY the ValidationReport JSON:\n\n"
-        f"--- ORIGINAL PROBLEM ---\n{problem_text.strip()}\n\n"
+        f"Audit the following LP model against the original problem statement. {img_note}"
+        "Return ONLY the ValidationReport JSON:\n\n"
+        f"{source_section}"
         f"--- PROPOSED LP MODEL ---\n{model_json}\n"
     )
 
 
 def build_refinement_prompt(
-    problem_text: str, model: LPModel, report: ValidationReport
+    problem_text: str,
+    model: LPModel,
+    report: ValidationReport,
+    *,
+    has_images: bool = False,
 ) -> str:
     """Build the refinement prompt when validation detects errors or warnings."""
     model_json = model.model_dump_json(indent=2)
     report_json = report.model_dump_json(indent=2)
+    source_section = (
+        f"--- ORIGINAL PROBLEM TEXT ---\n{problem_text.strip()}\n\n"
+        if problem_text.strip()
+        else ""
+    )
+    img_note = (
+        "Re-check the attached original problem image(s) if any numbers or constraints were flagged. "
+        if has_images
+        else ""
+    )
     return (
-        "Fix all reported issues in the proposed LP model while preserving everything that is already correct. "
+        f"Fix all reported issues in the proposed LP model while preserving everything that is already correct. {img_note}"
         "Return ONLY the corrected LPModel JSON object.\n\n"
-        f"--- ORIGINAL PROBLEM ---\n{problem_text.strip()}\n\n"
+        f"{source_section}"
         f"--- PREVIOUS LP MODEL ---\n{model_json}\n\n"
         f"--- VALIDATION REPORT ---\n{report_json}\n"
     )

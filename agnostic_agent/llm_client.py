@@ -1,7 +1,8 @@
-"""Model-agnostic LLM client interface and provider implementations."""
+"""Model-agnostic LLM client interface and provider implementations (text + image)."""
 
 from __future__ import annotations
 
+import base64
 from abc import ABC, abstractmethod
 from typing import Any
 from agnostic_agent.config import LLMConfig
@@ -13,12 +14,12 @@ class BaseLLMClient(ABC):
     @abstractmethod
     def chat(
         self,
-        messages: list[dict[str, str]],
+        messages: list[dict[str, Any]],
         *,
         temperature: float = 0.1,
         json_mode: bool = True,
     ) -> str:
-        """Send chat messages and return the assistant text response."""
+        """Send chat messages (text or multimodal content lists) and return assistant text."""
 
 
 class OpenAICompatibleClient(BaseLLMClient):
@@ -43,7 +44,7 @@ class OpenAICompatibleClient(BaseLLMClient):
 
     def chat(
         self,
-        messages: list[dict[str, str]],
+        messages: list[dict[str, Any]],
         *,
         temperature: float = 0.1,
         json_mode: bool = True,
@@ -93,20 +94,41 @@ class GeminiNativeClient(BaseLLMClient):
 
     def chat(
         self,
-        messages: list[dict[str, str]],
+        messages: list[dict[str, Any]],
         *,
         temperature: float = 0.1,
         json_mode: bool = True,
     ) -> str:
         from google.genai import types
 
-        system_parts = [m["content"] for m in messages if m["role"] == "system"]
-        conversation = [
-            f"{m['role'].upper()}:\n{m['content']}"
-            for m in messages
-            if m["role"] != "system"
-        ]
-        prompt = "\n\n".join(conversation)
+        system_parts: list[str] = []
+        contents: list[Any] = []
+
+        for msg in messages:
+            role = msg["role"]
+            content = msg["content"]
+            if role == "system":
+                if isinstance(content, str):
+                    system_parts.append(content)
+                continue
+
+            if isinstance(content, str):
+                contents.append(f"{role.upper()}:\n{content}")
+            elif isinstance(content, list):
+                for part in content:
+                    if part.get("type") == "text":
+                        contents.append(part["text"])
+                    elif part.get("type") == "image_url":
+                        url = part["image_url"]["url"]
+                        if url.startswith("data:") and ";base64," in url:
+                            header, b64_data = url.split(";base64,", 1)
+                            mime_type = header.replace("data:", "", 1)
+                            contents.append(
+                                types.Part.from_bytes(
+                                    data=base64.b64decode(b64_data),
+                                    mime_type=mime_type,
+                                )
+                            )
 
         gen_config = types.GenerateContentConfig(
             temperature=temperature,
@@ -116,7 +138,7 @@ class GeminiNativeClient(BaseLLMClient):
 
         response = self._client.models.generate_content(
             model=self.config.model,
-            contents=prompt,
+            contents=contents,
             config=gen_config,
         )
         if not response.text:

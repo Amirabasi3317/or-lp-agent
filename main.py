@@ -1,4 +1,4 @@
-"""Interactive CLI runner for the OR Agent (LP Modeling Agent)."""
+"""Interactive CLI runner for the OR Agent (LP Modeling Agent — text & image)."""
 
 from __future__ import annotations
 
@@ -29,13 +29,25 @@ def _save_outputs(backend: str, result: AgentResult, stem: str) -> tuple[Path, P
     return md_path, json_path
 
 
-def _run_agent(backend: str, problem_text: str, verbose: bool = True) -> AgentResult:
+def _run_agent(
+    backend: str,
+    problem_text: str,
+    image_paths: list[Path] | None = None,
+    verbose: bool = True,
+) -> AgentResult:
     if backend == "agnostic":
         from agnostic_agent import AgnosticLPAgent
 
         agent = AgnosticLPAgent()
-        return agent.model_problem(problem_text, verbose=verbose)
+        return agent.model_problem(
+            problem_text, image_paths=image_paths, verbose=verbose
+        )
     if backend == "antigravity":
+        if image_paths:
+            raise ValueError(
+                "Direct image input is currently wired to `--backend agnostic`. "
+                "Run with `--backend agnostic --image <path>`."
+            )
         from antigravity_sdk_agent import AntigravitySDKLPAgent
 
         agent = AntigravitySDKLPAgent()
@@ -43,22 +55,24 @@ def _run_agent(backend: str, problem_text: str, verbose: bool = True) -> AgentRe
     raise ValueError(f"Unknown backend: {backend}")
 
 
-def _interactive_menu() -> tuple[str, str, str]:
+def _interactive_menu() -> tuple[str, str, list[Path], str]:
     print("=== OR Agent — LP Modeling Agent ===")
     print("Select Agent Backend:")
-    print("  1) Model-Agnostic Agent (agnostic_agent/)")
-    print("  2) Antigravity Python SDK Agent (antigravity_sdk_agent/)")
+    print("  1) Model-Agnostic Agent (agnostic_agent/ — supports Text + Images)")
+    print("  2) Antigravity Python SDK Agent (antigravity_sdk_agent/ — Text)")
     backend_choice = input("Backend [1/2, default=1]: ").strip() or "1"
     backend = "antigravity" if backend_choice == "2" else "agnostic"
 
     examples = _list_examples()
     print("\nSelect Problem Source:")
     for idx, path in enumerate(examples, start=1):
-        print(f"  {idx}) Example: {path.name}")
-    custom_idx = len(examples) + 1
-    print(f"  {custom_idx}) Enter custom problem text")
+        print(f"  {idx}) Example text: {path.name}")
+    custom_text_idx = len(examples) + 1
+    image_idx = len(examples) + 2
+    print(f"  {custom_text_idx}) Enter custom problem text")
+    print(f"  {image_idx}) Provide an image path (PNG/JPG/WEBP)")
 
-    src_choice = input(f"Source [1-{custom_idx}, default=1]: ").strip() or "1"
+    src_choice = input(f"Source [1-{image_idx}, default=1]: ").strip() or "1"
     try:
         choice_num = int(src_choice)
     except ValueError:
@@ -66,7 +80,13 @@ def _interactive_menu() -> tuple[str, str, str]:
 
     if 1 <= choice_num <= len(examples):
         selected = examples[choice_num - 1]
-        return backend, selected.read_text(encoding="utf-8"), selected.stem
+        return backend, selected.read_text(encoding="utf-8"), [], selected.stem
+
+    if choice_num == image_idx:
+        raw_path = input("Image file path: ").strip().strip('"').strip("'")
+        img_path = Path(raw_path)
+        note = input("Optional extra note/instructions (press Enter to skip): ").strip()
+        return "agnostic", note, [img_path], img_path.stem
 
     print("\nEnter your LP problem statement (press Enter on an empty line twice to finish):")
     lines: list[str] = []
@@ -84,7 +104,7 @@ def _interactive_menu() -> tuple[str, str, str]:
     problem_text = "\n".join(lines).strip()
     if not problem_text:
         raise SystemExit("No problem text provided. Exiting.")
-    return backend, problem_text, "custom"
+    return backend, problem_text, [], "custom"
 
 
 def main() -> None:
@@ -100,21 +120,37 @@ def main() -> None:
         help="Path to a text file containing the LP problem statement.",
     )
     parser.add_argument(
+        "--image",
+        type=Path,
+        action="append",
+        default=[],
+        help="Path to an image of the LP problem (repeatable; uses agnostic backend).",
+    )
+    parser.add_argument(
+        "--note",
+        type=str,
+        default="",
+        help="Optional extra text instructions alongside an image.",
+    )
+    parser.add_argument(
         "--no-save",
         action="store_true",
         help="Do not save Markdown/JSON outputs.",
     )
     args = parser.parse_args()
 
-    if args.backend and args.file:
-        backend = args.backend
-        problem_text = args.file.read_text(encoding="utf-8")
-        stem = args.file.stem
+    if args.file or args.image:
+        backend = args.backend or "agnostic"
+        problem_text = args.file.read_text(encoding="utf-8") if args.file else ""
+        if args.note:
+            problem_text = f"{problem_text}\n\n{args.note}".strip()
+        image_paths = args.image
+        stem = args.file.stem if args.file else image_paths[0].stem
     else:
-        backend, problem_text, stem = _interactive_menu()
+        backend, problem_text, image_paths, stem = _interactive_menu()
 
     print("\nRunning LP modeling agent...\n")
-    result = _run_agent(backend, problem_text, verbose=True)
+    result = _run_agent(backend, problem_text, image_paths=image_paths, verbose=True)
 
     print("\n" + "=" * 60)
     print(result.markdown)
