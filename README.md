@@ -1,7 +1,135 @@
-# OR Agent — ایجنت هوشمند مدل‌سازی مسائل بهینه‌سازی خطی (Linear Programming)
+# OR Agent — Linear Programming (LP) Modeling AI Agent
+
+**Language:** [English](#english) | [فارسی](#فارسی)
+
+---
+
+<a id="english"></a>
+## English
+
+**OR Agent** is a modular AI agent framework for formulating **Linear Programming (LP)** models from natural-language problems (in **English or Persian**) as well as **problem images** (screenshots or photos of textbooks/notes).
+
+It converts a problem statement step-by-step into a rigorous mathematical model:
+1. **Sets & Parameters** extraction (with units)
+2. **Decision Variables** definition (`continuous`, `integer`, `binary`, lower/upper bounds)
+3. **Linear Objective Function** (`maximize` / `minimize`)
+4. **Linear Constraints** (`<=`, `>=`, `=`) with descriptions and units
+5. **Automated Self-Validation & Refinement** (deterministic linearity/bound checks + LLM audit)
+6. **Dual Output:** human-readable **Markdown / LaTeX** and solver-ready **JSON** (`LPModel` schema, ready to connect to numerical solvers like `PuLP`, `SciPy`, or `OR-Tools`)
+
+### Why 3 Approaches?
+
+AI agent projects often face a trade-off between **LLM vendor lock-in**, **SDK convenience**, and **zero-cost rapid prototyping**. To get the best of all worlds without duplicating logic, all three approaches share a unified modeling methodology and schema (`core/`):
+
+| Feature | 1. `agnostic_agent/` (Model-Agnostic) | 2. `antigravity_sdk_agent/` (Antigravity SDK) | 3. `antigravity_skill/` (Chat Skill) |
+| :--- | :--- | :--- | :--- |
+| **LLM Backend** | Any model (`gemini-helium`, OpenAI, OpenRouter, Groq, DeepSeek, Ollama) | Antigravity ecosystem (`gemini-helium` default) | Active model inside Antigravity Chat |
+| **API Key Required** | Yes (except local Ollama) | Yes (`GEMINI_API_KEY`) | **No** (uses Antigravity account) |
+| **Core Swappability** | **High** — switch providers via 3 lines in `.env` | Medium — tied to `google-antigravity` | Tied to Antigravity environment |
+| **Multimodal Input** | **Text + Images** (`PNG`, `JPG`, `WEBP`, etc.) | Text | Text + Images + PDF (via chat) |
+| **Auto Validation Loop** | Yes (`core/validator.py` + LLM Reviewer + Refinement) | Yes (shared `core/` loop) | Prompt-guided self-audit |
+| **Best For** | Production/academic standalone app & provider flexibility | Native Antigravity Python SDK workflows | Fast zero-key prototyping & prompt testing |
+
+### Shared Core (`core/`) & Agent Loop
+
+Both Python agents (`agnostic_agent/` and `antigravity_sdk_agent/`) share the exact same `core/` package:
+- `core/schemas.py` — Pydantic schemas (`LPModel`, `DecisionVariable`, `ObjectiveFunction`, `Constraint`, `ValidationReport`)
+- `core/prompts.py` — Modeler, Reviewer, and Refinement prompts (text & multimodal)
+- `core/validator.py` — Deterministic structural validator (catches nonlinear terms like variable products/divisions/exponents, invalid bounds, duplicate symbols)
+- `core/media.py` — Image loader & base64/multimodal payload builder
+- `core/parsing.py` — Robust JSON extraction from LLM responses
+- `core/formatter.py` — Renders `LPModel` to Markdown/LaTeX and JSON
+
+```text
+Problem Input (Text and/or Image)
+              │
+              ▼
+  [1] Initial Formulation (LLM Modeler) ──► LPModel (JSON)
+              │
+              ▼
+  [2] Dual Validation:
+      • Deterministic Checks (core/validator.py)
+      • Semantic Audit (LLM Reviewer)
+              │
+              ├── Issues found? ──► [3] Auto-Refinement ──► back to [2]
+              │
+              └── Valid ──► Final Outputs (.md + .json)
+```
+
+### Quickstart
+
+#### Approach 1 — Model-Agnostic Agent (`agnostic_agent/`)
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r agnostic_agent/requirements.txt
+Copy-Item agnostic_agent/.env.example agnostic_agent/.env
+# Add your API key in agnostic_agent/.env
+
+# Run with a text problem
+python main.py --backend agnostic --file examples/production_fa.txt
+
+# Run with a problem image (screenshot / photo)
+python main.py --backend agnostic --image path/to/problem.png
+
+# Run interactively
+python main.py
+```
+
+**Switching the LLM Core (no code changes needed):** edit `agnostic_agent/.env`:
+- **Gemini Helium (default):** `LLM_PROVIDER=gemini`, `LLM_MODEL=gemini-helium`, `GEMINI_API_KEY=...`
+- **Gemini Native SDK:** `LLM_PROVIDER=gemini_native`, `LLM_MODEL=gemini-helium`
+- **Any OpenAI-Compatible API (OpenAI / OpenRouter / Groq / DeepSeek):**
+  ```env
+  LLM_PROVIDER=openai_compatible
+  LLM_BASE_URL=https://openrouter.ai/api/v1
+  LLM_API_KEY=your_key
+  LLM_MODEL=openai/gpt-4o-mini
+  ```
+- **Local Model via Ollama:**
+  ```env
+  LLM_PROVIDER=ollama
+  LLM_BASE_URL=http://localhost:11434/v1
+  LLM_MODEL=qwen2.5:7b
+  ```
+
+#### Approach 2 — Antigravity Python SDK Agent (`antigravity_sdk_agent/`)
+```powershell
+pip install -r antigravity_sdk_agent/requirements.txt
+Copy-Item antigravity_sdk_agent/.env.example antigravity_sdk_agent/.env
+python main.py --backend antigravity --file examples/transport_en.txt
+```
+
+#### Approach 3 — Antigravity Workspace Skill (`antigravity_skill/`)
+Open this repository as a Workspace in Google Antigravity. The skill at `.agents/skills/lp-modeler/SKILL.md` (mirrored in `antigravity_skill/SKILL.md`) is auto-discovered and can model LP problems directly in chat without an API key.
+
+### Project Structure
+
+```text
+or-lp-agent/
+├── core/                           # Shared schemas, prompts, validator, media, parser, formatter
+├── agnostic_agent/                 # Approach 1: Model-agnostic Python agent (text + image)
+├── antigravity_sdk_agent/          # Approach 2: Google Antigravity Python SDK agent
+├── antigravity_skill/              # Approach 3: Antigravity chat skill
+├── .agents/skills/lp-modeler/      # Auto-discovered Antigravity skill location
+├── examples/                       # Sample LP problems (English & Persian)
+├── main.py                         # Unified interactive & CLI entry point
+├── .gitignore
+└── README.md
+```
+
+### Roadmap
+1. **Phase 1 (Done):** Structured LP modeling core, dual validation/refinement loop, 3 agent approaches, and multimodal image input.
+2. **Phase 2 (Next):** Connect a numerical solver (`PuLP` / `SciPy` / `OR-Tools`) directly to the `LPModel` JSON output for solving and sensitivity analysis.
+3. **Phase 3 (Planned):** Benchmark suite on standard Operations Research problems + web UI (`Streamlit`).
+
+---
+
+<a id="فارسی"></a>
+## فارسی
 
 این پروژه یک معماری ماژولار برای ساخت **ایجنت هوش مصنوعی مدل‌سازی مسائل برنامه‌ریزی خطی (LP)** است.  
-ایجنت صورت مسئله بهینه‌سازی را به زبان طبیعی (**فارسی یا انگلیسی**) می‌گیرد و آن را به صورت ساختاریافته و مرحله‌به‌مرحله به مدل ریاضی تبدیل می‌کند:
+ایجنت صورت مسئله بهینه‌سازی را به زبان طبیعی (**فارسی یا انگلیسی**) یا به صورت **تصویر (اسکرین‌شات از کتاب یا جزوه)** می‌گیرد و آن را به صورت ساختاریافته و مرحله‌به‌مرحله به مدل ریاضی تبدیل می‌کند:
 
 1. استخراج **مجموعه‌ها و اندیس‌ها (Sets)** و **پارامترها (Parameters)**
 2. تعریف دقیق **متغیرهای تصمیم (Decision Variables)** همراه با نوع (`Continuous / Integer / Binary`) و حدود (`Lower / Upper Bounds`)
@@ -10,142 +138,61 @@
 5. **خودارزیابی و اعتبارسنجی مدل** (بررسی خطی بودن، سازگاری واحدها، جا نیفتادن محدودیت‌ها و تشخیص ابهام‌های صورت مسئله)
 6. تولید خروجی هم‌زمان به دو فرمت **Markdown / LaTeX** (خوانا برای ارائه و گزارش) و **JSON ساختاریافته** (آماده اتصال مستقیم به Solver عددی مثل `PuLP` یا `SciPy` در فاز بعدی پروژه)
 
----
+### چرا این پروژه را به ۳ روش پیاده‌سازی کردیم؟
 
-## چرا این پروژه را به ۳ روش پیاده‌سازی کردیم؟
-
-در پروژه‌های مبتنی بر LLM، معمولاً دو چالش اصلی وجود دارد: **وابستگی به یک مدل/سرویس خاص** و **هزینه/دسترسی به API Key در مرحله تست و توسعه**.  
-برای اینکه هم برای تست سریع، هم برای استفاده از اکوسیستم Google Antigravity و هم برای ارائه یک نرم‌افزار مستقل و قابل تعویض هسته آماده باشیم، پروژه را با **یک هسته منطقی مشترک (`core/`)** و **۳ رویکرد اجرایی مجزا** طراحی کردیم:
+در پروژه‌های مبتنی بر LLM معمولاً دو چالش اصلی وجود دارد: **وابستگی به یک مدل/سرویس خاص** و **دسترسی به API Key در مرحله تست و توسعه**.  
+برای اینکه هم امکان تست سریع، هم استفاده از اکوسیستم Google Antigravity و هم داشتن یک نرم‌افزار مستقل و قابل تعویض هسته را داشته باشیم، پروژه را با **یک هسته منطقی مشترک (`core/`)** و **۳ رویکرد مجزا** طراحی کردیم:
 
 | ویژگی | روش ۱: `agnostic_agent/` (مستقل از مدل) | روش ۲: `antigravity_sdk_agent/` (Antigravity SDK) | روش ۳: `antigravity_skill/` (Skill داخل چت) |
 | :--- | :--- | :--- | :--- |
 | **هسته LLM** | هر مدلی (Gemini Helium، OpenAI، OpenRouter، Groq، AvalAI، DeepSeek، Ollama لوکال) | مدل‌های اکوسیستم Antigravity (پیش‌فرض: `gemini-helium`) | مدل فعال داخل محیط چت Antigravity |
 | **نیاز به API Key** | بله (به‌جز حالت Ollama لوکال) | بله (`GEMINI_API_KEY`) | **خیر** (از سهمیه اکانت Antigravity استفاده می‌کند) |
 | **قابل تعویض بودن هسته** | **بسیار بالا** — فقط با تغییر ۳ خط در `.env` | متوسط — وابسته به `google-antigravity` | محدود به محیط Antigravity |
+| **نوع ورودی** | **متن + تصویر** (`PNG`، `JPG`، `WEBP` و...) | متن | متن + تصویر + PDF (از طریق چت) |
 | **اعتبارسنجی خودکار در کد** | بله (حلقه قطعی `validator.py` + بازبینی LLM + اصلاح) | بله (همان حلقه مشترک `core/`) | خودارزیابی گام‌به‌گام درون پرامپت |
 | **کاربرد اصلی** | نسخه اصلی پروژه، توسعه مستقل و ارائه دانشگاهی | استفاده از قابلیت‌های بومی Antigravity Python SDK | تست سریع مسائل و بهبود پرامپت بدون نیاز به API Key |
 
----
-
-## هسته مشترک (`core/`) چطور کار می‌کند؟
+### هسته مشترک (`core/`) و چرخه اجرای ایجنت
 
 هر دو نسخه پایتونی (`agnostic_agent` و `antigravity_sdk_agent`) مستقیماً به پوشه `core/` وصل هستند؛ بنابراین هر بهبودی در منطق مدل‌سازی، پرامپت‌ها یا اعتبارسنجی به صورت خودکار روی هر دو اعمال می‌شود:
 
-- **`core/schemas.py`**: تعریف اسکیماهای Pydantic (`LPModel`، `DecisionVariable`، `ObjectiveFunction`، `Constraint`، `ValidationReport`).
-- **`core/prompts.py`**: پرامپت‌های تخصصی برای ۳ نقش: **مدل‌ساز (Modeler)**، **بازبین (Reviewer)** و **اصلاح‌کننده (Refiner)**.
-- **`core/validator.py`**: اعتبارسنج قطعی (بدون نیاز به LLM) که خطاهای ساختاری مثل عبارات غیرخطی (ضرب یا تقسیم متغیرها، توان، توابع غیرخطی)، تداخل حدود متغیرها و نمادهای تکراری را شناسایی می‌کند.
-- **`core/parsing.py`**: استخراج و اعتبارسنجی امن JSON از خروجی مدل‌ها.
-- **`core/formatter.py`**: تبدیل `LPModel` به گزارش خوانای Markdown/LaTeX و فایل JSON.
+- **`core/schemas.py`**: اسکیماهای Pydantic (`LPModel`، متغیرها، تابع هدف، محدودیت‌ها و گزارش اعتبارسنجی).
+- **`core/prompts.py`**: پرامپت‌های مدل‌ساز، بازبین و اصلاح‌کننده (پشتیبانی از متن و تصویر).
+- **`core/validator.py`**: اعتبارسنج قطعی برای کشف عبارات غیرخطی (ضرب/تقسیم متغیرها، توان)، تداخل حدود و نمادهای تکراری.
+- **`core/media.py`**: بارگذاری تصویر و تبدیل به فرمت چندرسانه‌ای (Multimodal).
+- **`core/parsing.py`** و **`core/formatter.py`**: استخراج امن JSON و خروجی Markdown/LaTeX و JSON.
 
-### چرخه اجرای ایجنت در نسخه‌های پایتونی
-```text
-صورت مسئله (فارسی/انگلیسی)
-        │
-        ▼
-  [۱] مدل‌سازی اولیه (LLM Modeler) ──► LPModel (JSON)
-        │
-        ▼
-  [۲] اعتبارسنجی دوگانه:
-      • اعتبارسنج قطعی (core/validator.py)
-      • بازبین هوشمند (LLM Reviewer)
-        │
-        ├── خطا دارد؟ ──► [۳] اصلاح خودکار (Refinement) ──► برگشت به [۲] (تا max_iterations)
-        │
-        └── معتبر است ──► خروجی نهایی (.md + .json)
-```
+### راهنمای سریع اجرا
 
----
-
-## توضیح و نحوه اجرای هر ۳ روش
-
-### روش ۱: ایجنت مستقل از مدل (`agnostic_agent/`)
-این نسخه با الگوی **Adapter / Interface** (`BaseLLMClient` در `agnostic_agent/llm_client.py`) نوشته شده است تا منطق ایجنت هیچ وابستگی مستقیمی به یک شرکت یا مدل نداشته باشد.
-
-**نصب و اجرا:**
+#### روش ۱: ایجنت مستقل از مدل (`agnostic_agent/`)
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r agnostic_agent/requirements.txt
 Copy-Item agnostic_agent/.env.example agnostic_agent/.env
-# کلید API را داخل agnostic_agent/.env وارد کنید
-python agnostic_agent/run.py --file examples/production_fa.txt
+# کلید API را در agnostic_agent/.env قرار دهید
+
+# اجرا با فایل متنی
+python main.py --backend agnostic --file examples/production_fa.txt
+
+# اجرا با عکس صورت مسئله (مثلاً عکس از کتاب یا جزوه)
+python main.py --backend agnostic --image path/to/problem.png
+
+# اجرای منوی تعاملی
+python main.py
 ```
 
-**نحوه تغییر هسته LLM (بدون تغییر حتی یک خط کد):**  
-کافی است متغیرهای فایل `agnostic_agent/.env` را عوض کنید:
-- **Gemini Helium (پیش‌فرض):** `LLM_PROVIDER=gemini` | `LLM_MODEL=gemini-helium` | `GEMINI_API_KEY=...`
-- **Gemini Native SDK (`google-genai`):** `LLM_PROVIDER=gemini_native` | `LLM_MODEL=gemini-helium`
-- **سرویس‌های OpenAI-Compatible (OpenRouter، Groq، AvalAI، DeepSeek، OpenAI):**
-  ```env
-  LLM_PROVIDER=openai_compatible
-  LLM_BASE_URL=https://openrouter.ai/api/v1
-  LLM_API_KEY=your_key
-  LLM_MODEL=openai/gpt-4o-mini
-  ```
-- **مدل لوکال با Ollama (رایگان و آفلاین):**
-  ```env
-  LLM_PROVIDER=ollama
-  LLM_BASE_URL=http://localhost:11434/v1
-  LLM_MODEL=qwen2.5:7b
-  ```
-
----
-
-### روش ۲: ایجنت با Antigravity Python SDK (`antigravity_sdk_agent/`)
-این نسخه از پکیج رسمی `google-antigravity` و کلاس‌های `Agent` و `LocalAgentConfig` (با مدل پیش‌فرض `gemini-helium`) استفاده می‌کند و همان چرخه و پرامپت‌های `core/` را اجرا می‌نماید.
-
-**نصب و اجرا (نیازمند Python 3.10+):**
+#### روش ۲: ایجنت با Antigravity Python SDK (`antigravity_sdk_agent/`)
 ```powershell
 pip install -r antigravity_sdk_agent/requirements.txt
 Copy-Item antigravity_sdk_agent/.env.example antigravity_sdk_agent/.env
-# مقدار GEMINI_API_KEY را در antigravity_sdk_agent/.env قرار دهید
-python antigravity_sdk_agent/run.py --file examples/transport_en.txt
-```
-
----
-
-### روش ۳: Skill اختصاصی داخل محیط Antigravity (`antigravity_skill/`)
-این نسخه یک فایل دستورالعمل استاندارد (`SKILL.md`) است که دقیقاً همان ۶ مرحله مدل‌سازی و چک‌لیست اعتبارسنجی را پیاده می‌کند، با این تفاوت که **بدون نیاز به API Key** مستقیماً داخل محیط چت Antigravity اجرا می‌شود.
-
-- نسخه قابل مطالعه: `antigravity_skill/SKILL.md`
-- نسخه فعال برای شناسایی خودکار توسط Antigravity: `.agents/skills/lp-modeler/SKILL.md`
-
-**نحوه استفاده:** پوشه پروژه را به عنوان Workspace در Antigravity باز کنید و صورت مسئله بهینه‌سازی خطی را در چت بنویسید.
-
----
-
-## اجرای کلی از ریشه پروژه (`main.py`)
-
-برای انتخاب تعاملی بین روش ۱ و ۲ و تست روی فایل‌های نمونه یا ورودی دلخواه:
-```powershell
-python main.py
-```
-یا اجرای مستقیم با آرگومان:
-```powershell
-python main.py --backend agnostic --file examples/diet_mix_fa.txt
 python main.py --backend antigravity --file examples/transport_en.txt
 ```
 
----
+#### روش ۳: Skill اختصاصی داخل محیط Antigravity (`antigravity_skill/`)
+پوشه پروژه را به عنوان Workspace در Antigravity باز کنید؛ فایل `.agents/skills/lp-modeler/SKILL.md` به صورت خودکار شناسایی می‌شود و می‌توانید بدون نیاز به API Key مسائل LP را مستقیم در چت مدل‌سازی کنید.
 
-## ساختار پوشه‌های پروژه
-
-```text
-or-lp-agent/
-├── core/                           # هسته منطقی مشترک (اسکیما، پرامپت، اعتبارسنج، پارسر، فرمت‌کننده)
-├── agnostic_agent/                 # روش ۱: ایجنت مستقل از مدل (قابل تغییر هسته با .env)
-├── antigravity_sdk_agent/          # روش ۲: ایجنت با Antigravity Python SDK
-├── antigravity_skill/              # روش ۳: Skill اختصاصی چت Antigravity
-├── .agents/skills/lp-modeler/      # مسیر استاندارد شناسایی خودکار Skill توسط Antigravity
-├── examples/                       # مسائل نمونه (تولید، حمل‌ونقل، ترکیب جیره با محدودیت نسبتی)
-├── main.py                         # منوی کلی اجرا
-├── .gitignore
-└── README.md
-```
-
----
-
-## نقشه راه فازهای بعدی پروژه
-1. **فاز ۱ (انجام شده):** طراحی هسته مدل‌سازی ساختاریافته، اعتبارسنجی خودکار و پیاده‌سازی هر ۳ رویکرد.
-2. **فاز ۲ (آینده):** اتصال ماژول **Solver عددی** (مثلاً `PuLP` یا `SciPy`) به خروجی JSON (`LPModel`) برای حل واقعی مدل، تشخیص Infeasible/Unbounded و گزارش تحلیل حساسیت.
-3. **فاز ۳ (آینده):** ارزیابی دقت روی مجموعه مسائل استاندارد تحقیق در عملیات و ساخت رابط کاربری وب (مثلاً با `Streamlit`).
+### نقشه راه فازهای بعدی
+1. **فاز ۱ (انجام شده):** طراحی هسته مدل‌سازی، حلقه اعتبارسنجی و اصلاح خودکار، ۳ رویکرد مجزا و پشتیبانی از ورودی تصویر.
+2. **فاز ۲ (آینده):** اتصال ماژول **Solver عددی** (`PuLP` / `SciPy` / `OR-Tools`) به خروجی JSON برای حل مدل و تحلیل حساسیت.
+3. **فاز ۳ (آینده):** بنچمارک روی مسائل استاندارد تحقیق در عملیات و ساخت رابط کاربری وب (`Streamlit`).
