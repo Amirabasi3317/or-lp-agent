@@ -1,12 +1,16 @@
-"""Model-agnostic LP Modeling Agent with multimodal (text + image) and self-validation loop."""
+"""Model-agnostic LP Modeling Agent with multimodal (text + image) and auto-fallback support."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Sequence
 
-from agnostic_agent.config import LLMConfig
-from agnostic_agent.llm_client import BaseLLMClient, create_llm_client
+from agnostic_agent.config import LLMConfig, load_provider_configs
+from agnostic_agent.llm_client import (
+    BaseLLMClient,
+    create_fallback_client,
+    create_llm_client,
+)
 from core.formatter import format_lp_markdown
 from core.media import ImageInput, build_multimodal_content, load_image_input
 from core.parsing import parse_pydantic_json
@@ -22,15 +26,34 @@ from core.validator import merge_validation_reports, validate_lp_model
 
 
 class AgnosticLPAgent:
-    """Iterative LP modeling agent decoupled from any specific LLM provider."""
+    """Iterative LP modeling agent decoupled from any specific LLM provider.
+
+    Supports automatic failover across multiple free/paid APIs via `providers.json`
+    or `LLM_FALLBACK_MODELS` in `.env`.
+    """
 
     def __init__(
         self,
         config: LLMConfig | None = None,
         client: BaseLLMClient | None = None,
+        configs: Sequence[LLMConfig] | None = None,
     ) -> None:
-        self.config = config or LLMConfig.from_env()
-        self.client = client or create_llm_client(self.config)
+        if client is not None:
+            self.configs = list(configs) if configs else [config or LLMConfig.from_env()]
+            self.config = self.configs[0]
+            self.client = client
+        elif configs is not None:
+            self.configs = list(configs)
+            self.config = self.configs[0]
+            self.client = create_fallback_client(self.configs)
+        elif config is not None:
+            self.configs = [config]
+            self.config = config
+            self.client = create_llm_client(config)
+        else:
+            self.configs = load_provider_configs()
+            self.config = self.configs[0]
+            self.client = create_fallback_client(self.configs)
 
     def _call_modeler(
         self, user_prompt: str, images: list[ImageInput] | None = None
@@ -77,11 +100,9 @@ class AgnosticLPAgent:
             raise ValueError("Provide at least `problem_text` or one image in `image_paths`.")
 
         if verbose:
+            chain = " -> ".join(c.label for c in self.configs)
             img_info = f" | Images={len(images)}" if images else ""
-            print(
-                f"[AgnosticAgent] Provider={self.config.provider} | "
-                f"Model={self.config.model}{img_info}"
-            )
+            print(f"[AgnosticAgent] Chain=[{chain}]{img_info}")
             print("[AgnosticAgent] Iteration 1: Generating initial LP model...")
 
         lp_model = self._call_modeler(
@@ -115,12 +136,13 @@ class AgnosticLPAgent:
                 images=images,
             )
 
+        active_cfg = self.client.last_used_config or self.config
         markdown = format_lp_markdown(lp_model, combined_report)
         return AgentResult(
             model=lp_model,
             validation=combined_report,
             markdown=markdown,
             iterations=iterations,
-            provider=self.config.provider,
-            model_name=self.config.model,
+            provider=active_cfg.provider,
+            model_name=active_cfg.model,
         )

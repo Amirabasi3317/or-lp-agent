@@ -1,15 +1,27 @@
-"""Model-agnostic LLM client interface and provider implementations (text + image)."""
+"""Model-agnostic LLM client interface, provider implementations, and auto-fallback router."""
 
 from __future__ import annotations
 
 import base64
 from abc import ABC, abstractmethod
-from typing import Any
+from typing import Any, Sequence
 from agnostic_agent.config import LLMConfig
+
+
+def _messages_have_images(messages: list[dict[str, Any]]) -> bool:
+    for msg in messages:
+        content = msg.get("content")
+        if isinstance(content, list):
+            for part in content:
+                if isinstance(part, dict) and part.get("type") == "image_url":
+                    return True
+    return False
 
 
 class BaseLLMClient(ABC):
     """Minimal interface any LLM backend must implement."""
+
+    last_used_config: LLMConfig | None = None
 
     @abstractmethod
     def chat(
@@ -40,7 +52,13 @@ class OpenAICompatibleClient(BaseLLMClient):
             )
 
         self.config = config
-        self._client = OpenAI(api_key=config.api_key, base_url=config.base_url)
+        self.last_used_config = config
+        self._client = OpenAI(
+            api_key=config.api_key,
+            base_url=config.base_url,
+            timeout=config.timeout,
+            max_retries=1,
+        )
 
     def chat(
         self,
@@ -54,14 +72,20 @@ class OpenAICompatibleClient(BaseLLMClient):
             "messages": messages,
             "temperature": temperature,
         }
+        if self.config.reasoning_effort:
+            kwargs["reasoning_effort"] = self.config.reasoning_effort
         if json_mode:
             kwargs["response_format"] = {"type": "json_object"}
 
         try:
             response = self._client.chat.completions.create(**kwargs)
-        except Exception:
-            if json_mode:
+        except Exception as exc:
+            # Only retry without optional params if the server rejected the request format (400/422),
+            # not on rate-limits (429), timeouts, or server errors (5xx) so failover stays fast.
+            status_code = getattr(exc, "status_code", None)
+            if status_code in (400, 422) and (json_mode or "reasoning_effort" in kwargs):
                 kwargs.pop("response_format", None)
+                kwargs.pop("reasoning_effort", None)
                 response = self._client.chat.completions.create(**kwargs)
             else:
                 raise
@@ -69,11 +93,12 @@ class OpenAICompatibleClient(BaseLLMClient):
         content = response.choices[0].message.content
         if not content:
             raise RuntimeError("LLM returned an empty response.")
+        self.last_used_config = self.config
         return content
 
 
 class GeminiNativeClient(BaseLLMClient):
-    """Direct Google GenAI SDK (`google-genai`) client for Gemini models (e.g., gemini-helium)."""
+    """Direct Google GenAI SDK (`google-genai`) client for Gemini models."""
 
     def __init__(self, config: LLMConfig) -> None:
         try:
@@ -90,6 +115,7 @@ class GeminiNativeClient(BaseLLMClient):
             )
 
         self.config = config
+        self.last_used_config = config
         self._client = genai.Client(api_key=config.api_key)
 
     def chat(
@@ -143,11 +169,74 @@ class GeminiNativeClient(BaseLLMClient):
         )
         if not response.text:
             raise RuntimeError("Gemini returned an empty response.")
+        self.last_used_config = self.config
         return response.text
 
 
+class FallbackLLMClient(BaseLLMClient):
+    """Automatically fails over across multiple LLM providers/models on rate limits or errors."""
+
+    def __init__(
+        self,
+        entries: Sequence[tuple[LLMConfig, BaseLLMClient]],
+        *,
+        verbose: bool = True,
+    ) -> None:
+        if not entries:
+            raise ValueError("FallbackLLMClient requires at least one (LLMConfig, BaseLLMClient) entry.")
+        self.entries = list(entries)
+        self.verbose = verbose
+        self.last_used_config = self.entries[0][0]
+
+    def chat(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        temperature: float = 0.1,
+        json_mode: bool = True,
+    ) -> str:
+        needs_vision = _messages_have_images(messages)
+        errors: list[str] = []
+
+        for idx, (cfg, client) in enumerate(self.entries):
+            if needs_vision and not cfg.supports_vision:
+                if self.verbose:
+                    print(
+                        f"[FallbackLLM] Skipping '{cfg.label}' (text-only model; request contains image)"
+                    )
+                continue
+
+            try:
+                result = client.chat(
+                    messages,
+                    temperature=temperature,
+                    json_mode=json_mode,
+                )
+                self.last_used_config = cfg
+                return result
+            except Exception as exc:
+                err_name = type(exc).__name__
+                err_msg = str(exc).splitlines()[0][:140]
+                errors.append(f"{cfg.label}: {err_name}: {err_msg}")
+                has_more = idx < len(self.entries) - 1
+                if self.verbose:
+                    action = "switching to next provider..." if has_more else "no more providers left."
+                    print(
+                        f"[FallbackLLM] '{cfg.label}' failed ({err_name}: {err_msg}) -> {action}"
+                    )
+
+        if not errors:
+            raise RuntimeError(
+                "No configured provider supports vision/image inputs. "
+                "Enable at least one provider with `supports_vision: true`."
+            )
+
+        joined = "\n  - ".join(errors)
+        raise RuntimeError(f"All LLM providers failed:\n  - {joined}")
+
+
 def create_llm_client(config: LLMConfig) -> BaseLLMClient:
-    """Factory that builds the appropriate LLM client from `LLMConfig`."""
+    """Factory that builds a single LLM client from `LLMConfig`."""
     provider = config.provider.lower()
     if provider == "gemini_native":
         return GeminiNativeClient(config)
@@ -157,3 +246,16 @@ def create_llm_client(config: LLMConfig) -> BaseLLMClient:
         f"Unsupported LLM_PROVIDER='{config.provider}'. "
         "Supported values: gemini, gemini_native, openai_compatible, ollama."
     )
+
+
+def create_fallback_client(
+    configs: Sequence[LLMConfig], *, verbose: bool = True
+) -> BaseLLMClient:
+    """Build a single client or a `FallbackLLMClient` across multiple configs."""
+    if not configs:
+        raise ValueError("No LLM configs available.")
+    if len(configs) == 1:
+        return create_llm_client(configs[0])
+
+    entries = [(cfg, create_llm_client(cfg)) for cfg in configs]
+    return FallbackLLMClient(entries, verbose=verbose)

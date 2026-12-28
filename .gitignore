@@ -12,6 +12,8 @@ venv/
 !.env.example
 !agnostic_agent/.env.example
 !antigravity_sdk_agent/.env.example
+agnostic_agent/providers.json
+!agnostic_agent/providers.example.json
 
 # Generated outputs
 outputs/

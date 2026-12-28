@@ -1,0 +1,53 @@
+{
+  "providers": [
+    {
+      "name": "gemini-primary",
+      "provider": "gemini",
+      "model": "gemini-4-hydrogen",
+      "api_key": "${GEMINI_API_KEY}",
+      "reasoning_effort": "low",
+      "timeout": 60,
+      "supports_vision": true,
+      "enabled": true
+    },
+    {
+      "name": "gemini-backup-helium",
+      "provider": "gemini",
+      "model": "gemini-4-helium",
+      "api_key": "${GEMINI_API_KEY}",
+      "reasoning_effort": "low",
+      "timeout": 90,
+      "supports_vision": true,
+      "enabled": true
+    },
+    {
+      "name": "groq-free",
+      "provider": "openai_compatible",
+      "base_url": "https://api.groq.com/openai/v1",
+      "model": "llama-3.3-70b-versatile",
+      "api_key": "your_groq_api_key_here",
+      "timeout": 60,
+      "supports_vision": false,
+      "enabled": false
+    },
+    {
+      "name": "openrouter-free",
+      "provider": "openai_compatible",
+      "base_url": "https://openrouter.ai/api/v1",
+      "model": "meta-llama/llama-3.3-70b-instruct:free",
+      "api_key": "your_openrouter_api_key_here",
+      "timeout": 60,
+      "supports_vision": false,
+      "enabled": false
+    },
+    {
+      "name": "ollama-local",
+      "provider": "ollama",
+      "base_url": "http://localhost:11434/v1",
+      "model": "qwen2.5:7b",
+      "timeout": 120,
+      "supports_vision": false,
+      "enabled": false
+    }
+  ]
+}

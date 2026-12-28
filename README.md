@@ -25,8 +25,8 @@ AI agent projects often face a trade-off between **LLM vendor lock-in**, **SDK c
 | :--- | :--- | :--- | :--- |
 | **LLM Backend** | Any model (`gemini-helium`, OpenAI, OpenRouter, Groq, DeepSeek, Ollama) | Antigravity ecosystem (`gemini-helium` default) | Active model inside Antigravity Chat |
 | **API Key Required** | Yes (except local Ollama) | Yes (`GEMINI_API_KEY`) | **No** (uses Antigravity account) |
-| **Core Swappability** | **High** — switch providers via 3 lines in `.env` | Medium — tied to `google-antigravity` | Tied to Antigravity environment |
-| **Multimodal Input** | **Text + Images** (`PNG`, `JPG`, `WEBP`, etc.) | Text | Text + Images + PDF (via chat) |
+| **Core Swappability** | **High** — switch via `.env` or auto-failover via `providers.json` | Medium — tied to `google-antigravity` | Tied to Antigravity environment |
+| **Multimodal Input** | **Text + Images** (`PNG`, `JPG`, `WEBP`, etc.) — vision-aware failover | Text | Text + Images + PDF (via chat) |
 | **Auto Validation Loop** | Yes (`core/validator.py` + LLM Reviewer + Refinement) | Yes (shared `core/` loop) | Prompt-guided self-audit |
 | **Best For** | Production/academic standalone app & provider flexibility | Native Antigravity Python SDK workflows | Fast zero-key prototyping & prompt testing |
 
@@ -75,6 +75,9 @@ python main.py --backend agnostic --image path/to/problem.png
 # Run interactively
 python main.py
 ```
+
+**Automatic Multi-API Failover (Auto-Fallback):**  
+To avoid rate limits (`429`) or temporary server overloads (`503`), copy `agnostic_agent/providers.example.json` to `agnostic_agent/providers.json` and list multiple free/paid providers (e.g., Gemini, Groq, OpenRouter, Ollama). When one provider fails or hits a quota limit, `FallbackLLMClient` automatically switches to the next provider (and automatically skips text-only providers when an image input is present). `providers.json` is git-ignored so keys stay local.
 
 **Switching the LLM Core (no code changes needed):** edit `agnostic_agent/.env`:
 - **Gemini Helium (default):** `LLM_PROVIDER=gemini`, `LLM_MODEL=gemini-helium`, `GEMINI_API_KEY=...`
@@ -147,8 +150,8 @@ or-lp-agent/
 | :--- | :--- | :--- | :--- |
 | **هسته LLM** | هر مدلی (Gemini Helium، OpenAI، OpenRouter، Groq، AvalAI، DeepSeek، Ollama لوکال) | مدل‌های اکوسیستم Antigravity (پیش‌فرض: `gemini-helium`) | مدل فعال داخل محیط چت Antigravity |
 | **نیاز به API Key** | بله (به‌جز حالت Ollama لوکال) | بله (`GEMINI_API_KEY`) | **خیر** (از سهمیه اکانت Antigravity استفاده می‌کند) |
-| **قابل تعویض بودن هسته** | **بسیار بالا** — فقط با تغییر ۳ خط در `.env` | متوسط — وابسته به `google-antigravity` | محدود به محیط Antigravity |
-| **نوع ورودی** | **متن + تصویر** (`PNG`، `JPG`، `WEBP` و...) | متن | متن + تصویر + PDF (از طریق چت) |
+| **قابل تعویض بودن هسته** | **بسیار بالا** — تغییر با `.env` یا سوییچ خودکار بین چند API با `providers.json` | متوسط — وابسته به `google-antigravity` | محدود به محیط Antigravity |
+| **نوع ورودی** | **متن + تصویر** (`PNG`، `JPG`، `WEBP` و...) — با تشخیص هوشمند مدل‌های تصویری | متن | متن + تصویر + PDF (از طریق چت) |
 | **اعتبارسنجی خودکار در کد** | بله (حلقه قطعی `validator.py` + بازبینی LLM + اصلاح) | بله (همان حلقه مشترک `core/`) | خودارزیابی گام‌به‌گام درون پرامپت |
 | **کاربرد اصلی** | نسخه اصلی پروژه، توسعه مستقل و ارائه دانشگاهی | استفاده از قابلیت‌های بومی Antigravity Python SDK | تست سریع مسائل و بهبود پرامپت بدون نیاز به API Key |
 
@@ -181,6 +184,9 @@ python main.py --backend agnostic --image path/to/problem.png
 # اجرای منوی تعاملی
 python main.py
 ```
+
+**سوییچ خودکار بین چند API رایگان (Auto-Fallback):**  
+برای جلوگیری از توقف ایجنت هنگام پر شدن سهمیه (`429 Rate Limit`) یا شلوغی سرور (`503`)، فایل `agnostic_agent/providers.example.json` را به `agnostic_agent/providers.json` کپی کنید و چند سرویس‌دهنده (مثل Gemini، Groq، OpenRouter، Ollama) را به ترتیب اولویت قرار دهید. ایجنت به صورت خودکار به محض خطا سراغ مدل بعدی می‌رود (و اگر ورودی عکس باشد، مدل‌های متنی صرف را رد می‌کند). فایل `providers.json` در `.gitignore` محافظت شده است.
 
 #### روش ۲: ایجنت با Antigravity Python SDK (`antigravity_sdk_agent/`)
 ```powershell
