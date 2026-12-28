@@ -1,0 +1,16 @@
+A company operates 2 factories (F1, F2) that supply a single product to 3 warehouses (W1, W2, W3).
+
+Monthly supply capacities:
+- Factory F1: 300 units
+- Factory F2: 450 units
+
+Monthly warehouse demands:
+- Warehouse W1: 200 units
+- Warehouse W2: 250 units
+- Warehouse W3: 300 units
+
+Unit shipping costs ($ per unit):
+- From F1 to W1: $8, to W2: $6, to W3: $10
+- From F2 to W1: $9, to W2: $12, to W3: $7
+
+Formulate a linear programming model to determine how many units to ship from each factory to each warehouse to minimize total monthly shipping cost while satisfying all demands and factory capacities.
