@@ -207,6 +207,13 @@ class FallbackLLMClient(BaseLLMClient):
                     )
                 continue
 
+            remaining_eligible = [
+                c
+                for c, _ in self.entries[idx + 1 :]
+                if not needs_vision or c.supports_vision
+            ]
+            has_more = bool(remaining_eligible)
+
             try:
                 result = client.chat(
                     messages,
@@ -219,19 +226,25 @@ class FallbackLLMClient(BaseLLMClient):
                 err_name = type(exc).__name__
                 err_msg = str(exc).splitlines()[0][:140]
                 errors.append(f"{cfg.label}: {err_name}: {err_msg}")
-                has_more = idx < len(self.entries) - 1
                 is_rate_limit = (
                     getattr(exc, "status_code", None) == 429
                     or "429" in err_msg
                     or "RateLimit" in err_name
                 )
                 if self.verbose:
-                    action = "switching to next provider..." if has_more else "no more providers left."
+                    action = (
+                        "switching to next provider..."
+                        if has_more
+                        else "no more eligible providers left."
+                    )
                     print(
                         f"[FallbackLLM] '{cfg.label}' failed ({err_name}: {err_msg}) -> {action}"
                     )
                 if has_more and is_rate_limit:
-                    time.sleep(2.0)
+                    next_cfg = remaining_eligible[0]
+                    # Only brief backoff when the next candidate shares the same provider/key
+                    if next_cfg.provider == cfg.provider and next_cfg.api_key == cfg.api_key:
+                        time.sleep(2.0)
 
         if not errors:
             raise RuntimeError(

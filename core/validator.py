@@ -28,10 +28,12 @@ def _check_linearity(expr: str, location: str, var_symbols: list[str]) -> list[V
                 )
             )
 
-    # Check simple variable-by-variable multiplication or division by a variable
+    # Check simple variable-by-variable multiplication or division by a variable (including parenthesized denominators)
     for v1 in var_symbols:
         escaped_v1 = re.escape(v1)
-        if re.search(rf"/\s*{escaped_v1}\b", expr):
+        if re.search(rf"/\s*{escaped_v1}\b", expr) or re.search(
+            rf"/\s*\([^)]*\b{escaped_v1}\b[^)]*\)", expr
+        ):
             issues.append(
                 ValidationIssue(
                     severity="error",
@@ -148,22 +150,32 @@ def validate_lp_model(model: LPModel) -> ValidationReport:
                 )
             )
         else:
-            if ";" in c.expression_plain:
+            if ";" in c.expression_plain or "\n" in c.expression_plain:
                 issues.append(
                     ValidationIssue(
                         severity="error",
                         category="syntax",
-                        message=f"Constraint `{c.id}` packs multiple constraints into one `expression_plain` using `;`: `{c.expression_plain}`",
+                        message=f"Constraint `{c.id}` packs multiple constraints into one `expression_plain` using `;` or newline: `{c.expression_plain}`",
                         suggestion="Split each constraint into its own separate `Constraint` object with a single inequality/equality.",
                     )
                 )
-            if not re.search(r"<=|>=|=", c.expression_plain):
+            ops = re.findall(r"<=|>=|==|=", c.expression_plain)
+            if len(ops) == 0:
                 issues.append(
                     ValidationIssue(
                         severity="error",
                         category="syntax",
                         message=f"Constraint `{c.id}` is missing a comparison operator (`<=`, `>=`, or `=`) in `expression_plain`: `{c.expression_plain}`",
                         suggestion="Include a valid comparison operator (`<=`, `>=`, or `=`) in `expression_plain`.",
+                    )
+                )
+            elif len(ops) > 1:
+                issues.append(
+                    ValidationIssue(
+                        severity="error",
+                        category="syntax",
+                        message=f"Constraint `{c.id}` contains multiple comparison operators ({ops}) in one `expression_plain`: `{c.expression_plain}`",
+                        suggestion="Split chained or compound inequalities (e.g., `0 <= x <= 10`) into separate atomic constraints.",
                     )
                 )
             issues.extend(
