@@ -148,6 +148,24 @@ def validate_lp_model(model: LPModel) -> ValidationReport:
                 )
             )
         else:
+            if ";" in c.expression_plain:
+                issues.append(
+                    ValidationIssue(
+                        severity="error",
+                        category="syntax",
+                        message=f"Constraint `{c.id}` packs multiple constraints into one `expression_plain` using `;`: `{c.expression_plain}`",
+                        suggestion="Split each constraint into its own separate `Constraint` object with a single inequality/equality.",
+                    )
+                )
+            if not re.search(r"<=|>=|=", c.expression_plain):
+                issues.append(
+                    ValidationIssue(
+                        severity="error",
+                        category="syntax",
+                        message=f"Constraint `{c.id}` is missing a comparison operator (`<=`, `>=`, or `=`) in `expression_plain`: `{c.expression_plain}`",
+                        suggestion="Include a valid comparison operator (`<=`, `>=`, or `=`) in `expression_plain`.",
+                    )
+                )
             issues.extend(
                 _check_linearity(c.expression_plain, f"Constraint {c.id}", var_symbols)
             )

@@ -111,7 +111,11 @@ def format_lp_markdown(
             if is_fa
             else "## 8. Validation Report"
         )
-        status = "✅ معتبر (Valid)" if validation.is_valid else "❌ نیازمند اصلاح (Invalid)"
+        status = (
+            ("✅ معتبر" if validation.is_valid else "❌ نیازمند اصلاح")
+            if is_fa
+            else ("✅ Valid" if validation.is_valid else "❌ Needs Refinement")
+        )
         lines.append(f"- **وضعیت:** {status}" if is_fa else f"- **Status:** {status}")
         if validation.summary:
             lines.append(f"- **خلاصه:** {validation.summary}" if is_fa else f"- **Summary:** {validation.summary}")

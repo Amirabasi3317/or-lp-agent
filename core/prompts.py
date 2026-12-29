@@ -19,7 +19,11 @@ Follow these modeling rules strictly:
 2. Sets & Parameters: Extract index sets (if the problem is indexed) and all known numeric parameters with their units.
 3. Decision Variables: Define clear, unambiguous decision variables with exact `var_type` (`"continuous"`, `"integer"`, or `"binary"`), `lower_bound` (use `0.0` for non-negative variables, `null` only if truly unrestricted in sign), `upper_bound`, and `unit`.
 4. Objective Function: Specify `"maximize"` or `"minimize"`, provide both clean LaTeX (`expression_latex`) and plain algebraic form (`expression_plain` using `*`, `+`, `-`). Must be strictly linear.
-5. Constraints: Formulate every constraint from the problem statement with `<=`, `>=`, or `=`. Do NOT duplicate simple variable non-negativity bounds (`x >= 0`) inside `constraints` if they are already captured in `decision_variables.lower_bound`, unless needed for clarity.
+5. Constraints: Formulate every constraint from the problem statement with `<=`, `>=`, or `=`.
+   - **One atomic constraint per object:** NEVER pack multiple constraints into a single `Constraint` entry separated by `;` or newlines. Always expand indexed families into separate `Constraint` objects (e.g., `C1`, `C2`, `C3`) when explicit numeric data are provided.
+   - **Concrete numeric `expression_plain`:** Whenever numeric coefficients and RHS values are given in the problem, write `expression_plain` using the actual numeric values and concrete variable symbols (e.g., `90*x_1 + 20*x_2 + 40*x_3 >= 200`), NOT symbolic parameter placeholders like `a_{i,1}*x_1 >= b_i`.
+   - Do NOT invent extra normalization constraints (such as `x_1 + x_2 = 1`) from wording that merely explains data units (e.g., "data is based on 1 ton per hr" or "per unit"). Only add a sum-to-1 or fixed-total constraint if the problem explicitly fixes total quantity or explicitly defines variables as proportions/ratios.
+   - Do NOT duplicate simple variable non-negativity bounds (`x >= 0`) inside `constraints` if they are already captured in `decision_variables.lower_bound`, unless needed for clarity.
 6. Linearity & Units: Ensure every expression is strictly linear (no variable multiplication like `x1 * x2`, no division by variables, no powers). Ensure left-hand side and right-hand side units match.
 7. Assumptions & Ambiguities: Explicitly list any modeling assumptions or ambiguities/missing numbers in the problem statement.
 
@@ -31,12 +35,13 @@ Return ONLY a single valid JSON object (no markdown fences, no commentary outsid
 REVIEWER_SYSTEM_PROMPT = f"""You are a strict Operations Research (OR) reviewer auditing a proposed Linear Programming (LP) model against the original problem statement.
 
 Check carefully for:
-1. Completeness: Did the model miss any constraint, resource limit, demand requirement, or variable mentioned in the problem?
-2. Linearity: Are the objective function and all constraints strictly linear in the decision variables?
-3. Correctness of Signs & Sense: Is `maximize`/`minimize` correct? Are `<=`, `>=`, `=` directions accurate?
-4. Variable Domains & Bounds: Are non-negativity, integer, or binary requirements accurately captured?
-5. Unit Consistency: Do the units of coefficients, variables, and RHS values match?
-6. Ambiguities: Are there hidden assumptions that should be documented?
+1. Completeness & No Spurious Constraints: Did the model miss any constraint, resource limit, demand requirement, or variable mentioned in the problem? Conversely, did the model INVENT any extra constraint NOT asked for (for example, adding `x_1 + x_2 = 1` just because a table says "based on 1 ton per hr" or "per unit")? Flag spurious constraints as `error` — especially if they would make another explicit constraint redundant/inactive or make the problem artificially bounded.
+2. Atomic Solver-Ready Constraints: Is each `Constraint` object a single linear inequality/equality (NO `;`-separated packed constraints in `expression_plain`)? When numeric data are given, does `expression_plain` use actual numeric coefficients and RHS values instead of symbolic placeholders like `a_{i,j}` or `b_i`? Flag packed or unresolved symbolic `expression_plain` entries as `error`.
+3. Linearity: Are the objective function and all constraints strictly linear in the decision variables?
+4. Correctness of Signs & Sense: Is `maximize`/`minimize` correct? Are `<=`, `>=`, `=` directions accurate?
+5. Variable Domains & Bounds: Are non-negativity, integer, or binary requirements accurately captured?
+6. Unit Consistency: Do the units of coefficients, variables, and RHS values match?
+7. Ambiguities: Are there hidden assumptions that should be documented?
 
 Set `is_valid` to `false` if there is ANY `error`-severity issue; set `is_valid` to `true` if there are no errors (warnings are acceptable).
 
