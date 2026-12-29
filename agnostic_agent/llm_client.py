@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import time
 from abc import ABC, abstractmethod
 from typing import Any, Sequence
 from agnostic_agent.config import LLMConfig
@@ -219,11 +220,18 @@ class FallbackLLMClient(BaseLLMClient):
                 err_msg = str(exc).splitlines()[0][:140]
                 errors.append(f"{cfg.label}: {err_name}: {err_msg}")
                 has_more = idx < len(self.entries) - 1
+                is_rate_limit = (
+                    getattr(exc, "status_code", None) == 429
+                    or "429" in err_msg
+                    or "RateLimit" in err_name
+                )
                 if self.verbose:
                     action = "switching to next provider..." if has_more else "no more providers left."
                     print(
                         f"[FallbackLLM] '{cfg.label}' failed ({err_name}: {err_msg}) -> {action}"
                     )
+                if has_more and is_rate_limit:
+                    time.sleep(2.0)
 
         if not errors:
             raise RuntimeError(

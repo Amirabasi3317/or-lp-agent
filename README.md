@@ -80,8 +80,8 @@ python main.py
 To avoid rate limits (`429`) or temporary server overloads (`503`), copy `agnostic_agent/providers.example.json` to `agnostic_agent/providers.json` and list multiple free/paid providers (e.g., Gemini, Groq, OpenRouter, Ollama). When one provider fails or hits a quota limit, `FallbackLLMClient` automatically switches to the next provider (and automatically skips text-only providers when an image input is present). `providers.json` is git-ignored so keys stay local.
 
 **Switching the LLM Core (no code changes needed):** edit `agnostic_agent/.env`:
-- **Gemini Helium (default):** `LLM_PROVIDER=gemini`, `LLM_MODEL=gemini-helium`, `GEMINI_API_KEY=...`
-- **Gemini Native SDK:** `LLM_PROVIDER=gemini_native`, `LLM_MODEL=gemini-helium`
+- **Gemini (default):** `LLM_PROVIDER=gemini`, `LLM_MODEL=gemini-3.1-flash-lite`, `GEMINI_API_KEY=...`
+- **Gemini Native SDK:** `LLM_PROVIDER=gemini_native`, `LLM_MODEL=gemini-3.1-flash-lite`
 - **Any OpenAI-Compatible API (OpenAI / OpenRouter / Groq / DeepSeek):**
   ```env
   LLM_PROVIDER=openai_compatible

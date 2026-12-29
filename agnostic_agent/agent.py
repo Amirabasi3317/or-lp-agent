@@ -58,15 +58,35 @@ class AgnosticLPAgent:
     def _call_modeler(
         self, user_prompt: str, images: list[ImageInput] | None = None
     ) -> LPModel:
-        raw = self.client.chat(
-            messages=[
-                {"role": "system", "content": MODELER_SYSTEM_PROMPT},
-                {"role": "user", "content": build_multimodal_content(user_prompt, images)},
-            ],
-            temperature=self.config.temperature,
-            json_mode=True,
-        )
-        return parse_pydantic_json(raw, LPModel)
+        messages = [
+            {"role": "system", "content": MODELER_SYSTEM_PROMPT},
+            {"role": "user", "content": build_multimodal_content(user_prompt, images)},
+        ]
+        last_exc: Exception | None = None
+        for attempt in range(2):
+            raw = self.client.chat(
+                messages=messages,
+                temperature=self.config.temperature,
+                json_mode=True,
+            )
+            try:
+                return parse_pydantic_json(raw, LPModel)
+            except Exception as exc:
+                last_exc = exc
+                if attempt == 0:
+                    messages.append({"role": "assistant", "content": raw})
+                    messages.append(
+                        {
+                            "role": "user",
+                            "content": (
+                                f"Your previous JSON failed schema validation: {exc}\n"
+                                "Fix the error and return ONLY a single valid LPModel JSON object "
+                                "(with at least one decision variable)."
+                            ),
+                        }
+                    )
+        assert last_exc is not None
+        raise last_exc
 
     def _call_reviewer(
         self,
@@ -77,15 +97,34 @@ class AgnosticLPAgent:
         review_prompt = build_review_prompt(
             problem_text, model, has_images=bool(images)
         )
-        raw = self.client.chat(
-            messages=[
-                {"role": "system", "content": REVIEWER_SYSTEM_PROMPT},
-                {"role": "user", "content": build_multimodal_content(review_prompt, images)},
-            ],
-            temperature=0.0,
-            json_mode=True,
-        )
-        return parse_pydantic_json(raw, ValidationReport)
+        messages = [
+            {"role": "system", "content": REVIEWER_SYSTEM_PROMPT},
+            {"role": "user", "content": build_multimodal_content(review_prompt, images)},
+        ]
+        last_exc: Exception | None = None
+        for attempt in range(2):
+            raw = self.client.chat(
+                messages=messages,
+                temperature=0.0,
+                json_mode=True,
+            )
+            try:
+                return parse_pydantic_json(raw, ValidationReport)
+            except Exception as exc:
+                last_exc = exc
+                if attempt == 0:
+                    messages.append({"role": "assistant", "content": raw})
+                    messages.append(
+                        {
+                            "role": "user",
+                            "content": (
+                                f"Your previous JSON failed schema validation: {exc}\n"
+                                "Fix the error and return ONLY a single valid ValidationReport JSON object."
+                            ),
+                        }
+                    )
+        assert last_exc is not None
+        raise last_exc
 
     def model_problem(
         self,

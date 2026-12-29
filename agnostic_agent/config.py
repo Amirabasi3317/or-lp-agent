@@ -25,7 +25,7 @@ class LLMConfig:
     """Provider-agnostic LLM configuration."""
 
     provider: str = "gemini"  # gemini | gemini_native | openai_compatible | ollama
-    model: str = "gemini-4-hydrogen"
+    model: str = "gemini-3.1-flash-lite"
     api_key: str = ""
     base_url: str | None = None
     temperature: float = 0.1
@@ -63,7 +63,7 @@ class LLMConfig:
             if not api_key:
                 api_key = os.getenv("GEMINI_API_KEY", "").strip()
             if not model:
-                model = "gemini-4-hydrogen"
+                model = "gemini-3.1-flash-lite"
             if provider == "gemini" and not base_url:
                 base_url = GEMINI_OPENAI_BASE_URL
         elif provider == "ollama":

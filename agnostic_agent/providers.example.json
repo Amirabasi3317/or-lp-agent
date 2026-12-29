@@ -3,7 +3,7 @@
     {
       "name": "gemini-primary",
       "provider": "gemini",
-      "model": "gemini-4-hydrogen",
+      "model": "gemini-3.1-flash-lite",
       "api_key": "${GEMINI_API_KEY}",
       "reasoning_effort": "low",
       "timeout": 60,

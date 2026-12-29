@@ -34,7 +34,7 @@ class AntigravitySDKLPAgent:
     ) -> None:
         default_env = AGENT_DIR / ".env"
         load_dotenv(dotenv_path=env_file or default_env, override=False)
-        self.model_name = model or os.getenv("ANTIGRAVITY_MODEL", "gemini-helium")
+        self.model_name = model or os.getenv("ANTIGRAVITY_MODEL", "gemini-3.1-flash-lite")
         self.api_key = (
             api_key
             or os.getenv("GEMINI_API_KEY", "").strip()

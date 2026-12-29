@@ -25,7 +25,10 @@ Follow these modeling rules strictly:
    - Do NOT invent extra normalization constraints (such as `x_1 + x_2 = 1`) from wording that merely explains data units (e.g., "data is based on 1 ton per hr" or "per unit"). Only add a sum-to-1 or fixed-total constraint if the problem explicitly fixes total quantity or explicitly defines variables as proportions/ratios.
    - Do NOT duplicate simple variable non-negativity bounds (`x >= 0`) inside `constraints` if they are already captured in `decision_variables.lower_bound`, unless needed for clarity.
 6. Linearity & Units: Ensure every expression is strictly linear (no variable multiplication like `x1 * x2`, no division by variables, no powers). Ensure left-hand side and right-hand side units match.
-7. Assumptions & Ambiguities: Explicitly list any modeling assumptions or ambiguities/missing numbers in the problem statement.
+7. Multi-Period & Shift-Scheduling Accuracy:
+   - For multi-period investment/inventory problems, balance inflows and outflows at every period and include ONLY cash/investments that mature at or before the end of the planning horizon in the objective (never omit maturing proceeds or double-count reinvested funds).
+   - For shift-scheduling problems, verify each shift's exact active interval `[start, start + duration)` (including shortened end-of-day shifts) and include a shift variable in period `t` if and only if period `t` falls inside that active interval.
+8. Assumptions & Ambiguities: Explicitly list any modeling assumptions or ambiguities/missing numbers in the problem statement.
 
 OUTPUT FORMAT:
 Return ONLY a single valid JSON object (no markdown fences, no commentary outside JSON) that strictly conforms to this JSON Schema:
