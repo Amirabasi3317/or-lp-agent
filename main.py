@@ -33,6 +33,7 @@ def _run_agent(
     backend: str,
     problem_text: str,
     image_paths: list[Path] | None = None,
+    solve: bool = True,
     verbose: bool = True,
 ) -> AgentResult:
     if backend == "agnostic":
@@ -40,7 +41,7 @@ def _run_agent(
 
         agent = AgnosticLPAgent()
         return agent.model_problem(
-            problem_text, image_paths=image_paths, verbose=verbose
+            problem_text, image_paths=image_paths, solve=solve, verbose=verbose
         )
     if backend == "antigravity":
         if image_paths:
@@ -137,6 +138,11 @@ def main() -> None:
         action="store_true",
         help="Do not save Markdown/JSON outputs.",
     )
+    parser.add_argument(
+        "--no-solve",
+        action="store_true",
+        help="Skip numerical solving with SciPy HiGHS.",
+    )
     args = parser.parse_args()
 
     if args.file or args.image:
@@ -150,14 +156,28 @@ def main() -> None:
         backend, problem_text, image_paths, stem = _interactive_menu()
 
     print("\nRunning LP modeling agent...\n")
-    result = _run_agent(backend, problem_text, image_paths=image_paths, verbose=True)
+    result = _run_agent(
+        backend,
+        problem_text,
+        image_paths=image_paths,
+        solve=not args.no_solve,
+        verbose=True,
+    )
 
     print("\n" + "=" * 60)
     print(result.markdown)
     print("=" * 60)
+    solver_info = ""
+    if result.solution is not None:
+        z_str = (
+            f" Z*={result.solution.objective_value:g}"
+            if result.solution.objective_value is not None
+            else ""
+        )
+        solver_info = f" | solver={result.solution.status}{z_str}"
     print(
         f"Done | provider={result.provider} | model={result.model_name} | "
-        f"iterations={result.iterations} | valid={result.validation.is_valid}"
+        f"iterations={result.iterations} | valid={result.validation.is_valid}{solver_info}"
     )
 
     if not args.no_save:

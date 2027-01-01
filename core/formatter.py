@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from core.schemas import LPModel, ValidationReport
+from core.schemas import LPModel, SolutionReport, ValidationReport
 
 
 def format_lp_json(model: LPModel) -> str:
@@ -26,7 +26,9 @@ def _format_bounds(var_type: str, lb: float | None, ub: float | None) -> str:
 
 
 def format_lp_markdown(
-    model: LPModel, validation: ValidationReport | None = None
+    model: LPModel,
+    validation: ValidationReport | None = None,
+    solution: SolutionReport | None = None,
 ) -> str:
     """Render an LPModel (and optional ValidationReport) as readable Markdown + LaTeX."""
     is_fa = model.language == "fa"
@@ -123,6 +125,66 @@ def format_lp_markdown(
             icon = "🔴" if issue.severity == "error" else "🟡"
             sugg = f" → _{issue.suggestion}_" if issue.suggestion else ""
             lines.append(f"  - {icon} **[{issue.category}]** {issue.message}{sugg}")
+        lines.append("")
+
+    # Numerical Solution & Sensitivity Analysis
+    if solution is not None:
+        lines.append(
+            "## ۹. حل عددی و تحلیل حساسیت (Solver Output)"
+            if is_fa
+            else "## 9. Numerical Solution & Sensitivity Analysis"
+        )
+        status_labels = {
+            "optimal": ("✅ بهینه (Optimal)" if is_fa else "✅ Optimal"),
+            "infeasible": ("❌ نشدنی (Infeasible)" if is_fa else "❌ Infeasible"),
+            "unbounded": ("⚠️ بی‌کران (Unbounded)" if is_fa else "⚠️ Unbounded"),
+            "error": ("🔴 خطای حل‌کننده (Error)" if is_fa else "🔴 Solver Error"),
+        }
+        lines.append(
+            f"- **وضعیت:** {status_labels.get(solution.status, solution.status)} (`{solution.solver}`)"
+            if is_fa
+            else f"- **Status:** {status_labels.get(solution.status, solution.status)} (`{solution.solver}`)"
+        )
+        if solution.objective_value is not None:
+            unit_part = f" {model.objective.unit}" if model.objective.unit else ""
+            lines.append(
+                f"- **مقدار بهینه تابع هدف ($Z^*$):** `{solution.objective_value:g}`{unit_part}"
+                if is_fa
+                else f"- **Optimal Objective ($Z^*$):** `{solution.objective_value:g}`{unit_part}"
+            )
+        elif solution.message:
+            lines.append(
+                f"- **توضیح:** {solution.message}"
+                if is_fa
+                else f"- **Message:** {solution.message}"
+            )
+
+        if solution.variables:
+            lines.append("")
+            if is_fa:
+                lines.append("| متغیر | مقدار بهینه | هزینه کاهش‌یافته (Reduced Cost) |")
+                lines.append("| :--- | :---: | :---: |")
+            else:
+                lines.append("| Variable | Optimal Value | Reduced Cost |")
+                lines.append("| :--- | :---: | :---: |")
+            for vs in solution.variables:
+                rc = f"`{vs.reduced_cost:g}`" if vs.reduced_cost is not None else "—"
+                lines.append(f"| `${vs.symbol}$` | `{vs.value:g}` | {rc} |")
+
+        if solution.constraints:
+            lines.append("")
+            if is_fa:
+                lines.append("| محدودیت | مقدار LHS | علامت | RHS | Slack/Surplus | فعال (Binding) | قیمت سایه‌ای (Shadow Price) |")
+                lines.append("| :--- | :---: | :---: | :---: | :---: | :---: | :---: |")
+            else:
+                lines.append("| Constraint | LHS | Op | RHS | Slack/Surplus | Binding | Shadow Price |")
+                lines.append("| :--- | :---: | :---: | :---: | :---: | :---: | :---: |")
+            for cs in solution.constraints:
+                bind_txt = "✅" if cs.is_binding else "—"
+                sp = f"`{cs.shadow_price:g}`" if cs.shadow_price is not None else "—"
+                lines.append(
+                    f"| `{cs.id}` | `{cs.lhs_value:g}` | `{cs.operator}` | `{cs.rhs_value:g}` | `{cs.slack:g}` | {bind_txt} | {sp} |"
+                )
         lines.append("")
 
     return "\n".join(lines).strip() + "\n"

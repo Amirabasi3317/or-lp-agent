@@ -21,7 +21,14 @@ from core.prompts import (
     build_refinement_prompt,
     build_review_prompt,
 )
-from core.schemas import AgentResult, LPModel, ValidationReport
+from core.schemas import (
+    AgentResult,
+    LPModel,
+    SolutionReport,
+    ValidationIssue,
+    ValidationReport,
+)
+from core.solver import solve_lp_model
 from core.validator import merge_validation_reports, validate_lp_model
 
 
@@ -131,9 +138,10 @@ class AgnosticLPAgent:
         problem_text: str = "",
         *,
         image_paths: Sequence[str | Path] | None = None,
+        solve: bool = True,
         verbose: bool = False,
     ) -> AgentResult:
-        """Run the full modeling -> validation -> refinement loop on text and/or image(s)."""
+        """Run the full modeling -> validation -> (solve) -> refinement loop on text and/or image(s)."""
         images = [load_image_input(p) for p in (image_paths or [])]
         if not problem_text.strip() and not images:
             raise ValueError("Provide at least `problem_text` or one image in `image_paths`.")
@@ -149,11 +157,41 @@ class AgnosticLPAgent:
             images=images,
         )
         iterations = 1
+        solution: SolutionReport | None = None
 
         while True:
             det_report = validate_lp_model(lp_model)
             llm_report = self._call_reviewer(problem_text, lp_model, images=images)
             combined_report = merge_validation_reports(det_report, llm_report)
+
+            if solve:
+                solution = solve_lp_model(lp_model)
+                if verbose:
+                    print(
+                        f"[AgnosticAgent] Iteration {iterations} solver: {solution.status}"
+                        + (
+                            f" (Z*={solution.objective_value:g})"
+                            if solution.objective_value is not None
+                            else f" ({solution.message})"
+                        )
+                    )
+                if solution.status in ("error", "infeasible", "unbounded") and combined_report.is_valid:
+                    # Surface solver feedback into validation so refinement can attempt a fix
+                    combined_report.issues.append(
+                        ValidationIssue(
+                            severity="error",
+                            category="solver",
+                            message=f"Numerical solver reported `{solution.status}`: {solution.message}",
+                            suggestion=(
+                                "Ensure all `expression_plain` expressions are concrete numeric linear formulas "
+                                "using declared variables, and verify constraint directions and bounds."
+                            ),
+                        )
+                    )
+                    combined_report.is_valid = False
+                    combined_report.summary = (
+                        f"{combined_report.summary} | Solver status: {solution.status}."
+                    ).strip(" |")
 
             if verbose:
                 status = "VALID" if combined_report.is_valid else "NEEDS REFINEMENT"
@@ -176,11 +214,12 @@ class AgnosticLPAgent:
             )
 
         active_cfg = self.client.last_used_config or self.config
-        markdown = format_lp_markdown(lp_model, combined_report)
+        markdown = format_lp_markdown(lp_model, combined_report, solution=solution)
         return AgentResult(
             model=lp_model,
             validation=combined_report,
             markdown=markdown,
+            solution=solution,
             iterations=iterations,
             provider=active_cfg.provider,
             model_name=active_cfg.model,

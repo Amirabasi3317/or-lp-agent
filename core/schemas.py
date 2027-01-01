@@ -137,12 +137,52 @@ class ValidationReport(BaseModel):
     summary: str = Field(default="", description="Short summary of the validation result.")
 
 
+class VariableSolution(BaseModel):
+    """Optimal value and sensitivity info for a single decision variable."""
+
+    symbol: str
+    value: float
+    reduced_cost: Optional[float] = Field(
+        default=None,
+        description="Reduced cost from HiGHS dual solution (continuous LPs only).",
+    )
+
+
+class ConstraintSolution(BaseModel):
+    """Activity, slack, and shadow price for a single constraint."""
+
+    id: str
+    name: str
+    lhs_value: float
+    operator: Literal["<=", ">=", "="]
+    rhs_value: float
+    slack: float
+    is_binding: bool
+    shadow_price: Optional[float] = Field(
+        default=None,
+        description="Dual value / marginal price per unit increase in RHS (continuous LPs only).",
+    )
+
+
+class SolutionReport(BaseModel):
+    """Numerical solver output and sensitivity analysis for an LPModel."""
+
+    solver: str = Field(default="scipy-highs")
+    status: Literal["optimal", "infeasible", "unbounded", "error"]
+    is_milp: bool = Field(default=False)
+    objective_value: Optional[float] = None
+    variables: list[VariableSolution] = Field(default_factory=list)
+    constraints: list[ConstraintSolution] = Field(default_factory=list)
+    message: str = Field(default="")
+
+
 class AgentResult(BaseModel):
     """Final output returned by any LP modeling agent."""
 
     model: LPModel
     validation: ValidationReport
     markdown: str
+    solution: Optional[SolutionReport] = None
     iterations: int = Field(default=1, ge=1)
     provider: str = Field(default="unknown")
     model_name: str = Field(default="unknown")
