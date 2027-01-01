@@ -19,6 +19,8 @@ agnostic_agent/providers.json
 outputs/
 agnostic_agent/outputs/
 antigravity_sdk_agent/outputs/
+benchmark/datasets/
+benchmark/results/
 
 # OS / IDE
 .DS_Store

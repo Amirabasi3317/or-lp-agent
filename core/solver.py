@@ -20,7 +20,7 @@ from core.schemas import (
 
 # Match variable tokens including LaTeX-style braced subscripts, e.g. x_{11}, x_{C1}, x_A, x1
 _BRACED_VAR_RE = re.compile(r"\b([A-Za-z][A-Za-z0-9_]*)\{([^}]+)\}")
-_OP_SPLIT_RE = re.compile(r"(<=|>=|=)")
+_OP_SPLIT_RE = re.compile(r"(<=|>=|==|=)")
 _BINDING_TOL = 1e-6
 
 
@@ -46,7 +46,7 @@ def _prepare_expr_and_varmap(expr: str) -> tuple[str, dict[str, str]]:
         return ident
 
     prepared = _BRACED_VAR_RE.sub(_repl, expr)
-    # Also normalize Unicode operators that occasionally slip through
+    # Also normalize Unicode operators and implicit multiplication (e.g. `2x_1`, `2(x_1+x_2)`, `)(`)
     prepared = (
         prepared.replace("−", "-")
         .replace("–", "-")
@@ -55,6 +55,8 @@ def _prepare_expr_and_varmap(expr: str) -> tuple[str, dict[str, str]]:
         .replace("≤", "<=")
         .replace("≥", ">=")
     )
+    prepared = re.sub(r"(\d)\s*(?![eE][+-]?\d)([A-Za-z_(])", r"\1*\2", prepared)
+    prepared = re.sub(r"(\))\s*(\()", r"\1*\2", prepared)
     return prepared.strip(), ident_to_orig
 
 
@@ -143,6 +145,8 @@ def parse_linear_constraint(expr: str) -> tuple[dict[str, float], str, float]:
             f"Constraint must contain exactly one comparison operator (`<=`, `>=`, `=`): `{expr}`"
         )
     lhs_str, op, rhs_str = parts[0].strip(), parts[1], parts[2].strip()
+    if op == "==":
+        op = "="
     lc, lconst = parse_linear_expression(lhs_str)
     rc, rconst = parse_linear_expression(rhs_str)
     # Move all variable terms to LHS and constants to RHS

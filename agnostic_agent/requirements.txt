@@ -3,3 +3,5 @@ python-dotenv>=1.0.1
 openai>=1.40.0
 google-genai>=1.0.0
 scipy>=1.11.0
+pulp>=2.8.0
+highspy>=1.7.0

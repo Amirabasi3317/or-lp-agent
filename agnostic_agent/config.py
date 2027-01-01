@@ -146,7 +146,7 @@ def load_provider_configs(
                     temperature=float(entry.get("temperature", primary.temperature)),
                     max_iterations=int(entry.get("max_iterations", primary.max_iterations)),
                     timeout=float(entry.get("timeout", primary.timeout)),
-                    reasoning_effort=entry.get("reasoning_effort", primary.reasoning_effort) or None,
+                    reasoning_effort=(entry.get("reasoning_effort") or None),
                     supports_vision=bool(entry.get("supports_vision", True)),
                 )
             )

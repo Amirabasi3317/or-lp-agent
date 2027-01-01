@@ -121,6 +121,23 @@ or-lp-agent/
 └── README.md
 ```
 
+### Benchmarks & Evaluation Methodology
+
+Because mathematical formulations for a Linear Programming problem are **not unique** (variable names, equivalent algebraic rearrangements, or constraint ordering may vary), string-matching formulas is unreliable. Following standard Operations Research LLM evaluation practices, we evaluate our agent using **Execution / Optimal-Value Accuracy**:
+
+1. The agent formulates the natural-language problem into a structured `LPModel`.
+2. A numerical LP/MILP solver (`PuLP` / CBC) solves the formulated model to obtain the predicted optimal objective value $Z^*_{\text{pred}}$.
+3. $Z^*_{\text{pred}}$ is compared against the verified ground-truth optimal objective value $Z^*_{\text{true}}$ within a relative tolerance (e.g., $|Z^*_{\text{pred}} - Z^*_{\text{true}}| / \max(1, |Z^*_{\text{true}}|) \le 10^{-4}$).
+
+#### Target Benchmark Datasets (in Priority Order)
+| Priority | Dataset | Split(s) | Problems | Description |
+| :---: | :--- | :--- | :---: | :--- |
+| 1 | **NL4Opt** | `nl4opt_test.jsonl` | 230 | Classic NeurIPS NL4Opt linear programming word problems |
+| 2 | **MAMO** | `mamo_easy_test.jsonl`, `mamo_complex_test.jsonl` | 652 / 211 | EasyLP & ComplexLP mathematical modeling benchmarks |
+| 3 | **NLP4LP** | `nlp4lp.jsonl` | 242 | Diverse real-world linear & mixed-integer programming problems |
+
+> **Dataset Attribution:** Raw benchmark files are not committed to this repository. For unified evaluation with verified numerical ground-truth optimal values (`question`, `answer`), we use the cleaned `.jsonl` test sets published in [antgroup/LLMOPT](https://github.com/antgroup/LLMOPT) alongside citations to the original NL4Opt, MAMO, and NLP4LP benchmarks.
+
 ### Roadmap
 1. **Phase 1 (Done):** Structured LP modeling core, dual validation/refinement loop, 3 agent approaches, and multimodal image input.
 2. **Phase 2 (Next):** Connect a numerical solver (`PuLP` / `SciPy` / `OR-Tools`) directly to the `LPModel` JSON output for solving and sensitivity analysis.
@@ -197,6 +214,23 @@ python main.py --backend antigravity --file examples/transport_en.txt
 
 #### روش ۳: Skill اختصاصی داخل محیط Antigravity (`antigravity_skill/`)
 پوشه پروژه را به عنوان Workspace در Antigravity باز کنید؛ فایل `.agents/skills/lp-modeler/SKILL.md` به صورت خودکار شناسایی می‌شود و می‌توانید بدون نیاز به API Key مسائل LP را مستقیم در چت مدل‌سازی کنید.
+
+### ارزیابی و دیتاست‌های بنچمارک (Benchmarks & Evaluation)
+
+از آنجایی که مدل‌سازی ریاضی یک مسئله بهینه‌سازی خطی **یکتا نیست** (نام متغیرها، شکل‌های جبری معادل یا ترتیب محدودیت‌ها می‌تواند متفاوت باشد)، مقایسه متنی فرمول‌ها معیار دقیقی محسوب نمی‌شود. مطابق استاندارد مقالات علمی این حوزه، از معیار **Execution / Optimal-Value Accuracy (دقت مقدار بهینه)** استفاده می‌کنیم:
+
+1. ایجنت صورت مسئله را به مدل ساختاریافته `LPModel` تبدیل می‌کند.
+2. مدل توسط یک حل‌کننده عددی (`PuLP` / CBC) حل می‌شود تا مقدار بهینه تابع هدف ($Z^*_{\text{pred}}$) به دست آید.
+3. مقدار $Z^*_{\text{pred}}$ با مقدار بهینه مرجع ($Z^*_{\text{true}}$) با تلورانس نسبی $10^{-4}$ مقایسه می‌شود.
+
+#### دیتاست‌های ارزیابی (به ترتیب اولویت)
+| اولویت | دیتاست | زیرمجموعه(ها) | تعداد مسئله | توضیح |
+| :---: | :--- | :--- | :---: | :--- |
+| ۱ | **NL4Opt** | `nl4opt_test.jsonl` | ۲۳۰ | مسائل استاندارد برنامه‌ریزی خطی مسابقه NeurIPS NL4Opt |
+| ۲ | **MAMO** | `mamo_easy_test.jsonl` و `mamo_complex_test.jsonl` | ۶۵۲ / ۲۱۱ | بنچمارک مدل‌سازی ریاضی در دو سطح EasyLP و ComplexLP |
+| ۳ | **NLP4LP** | `nlp4lp.jsonl` | ۲۴۲ | مسائل متنوع و واقعی برنامه‌ریزی خطی و عدد صحیح |
+
+> **منبع داده‌ها (Attribution):** فایل‌های دیتاست در این مخزن کپی نمی‌شوند. برای ارزیابی یکپارچه با مقدار عددی بهینه مرجع (`question` و `answer`)، از نسخه پاکسازی‌شده `.jsonl` منتشرشده در مخزن [antgroup/LLMOPT](https://github.com/antgroup/LLMOPT) (با ارجاع به دیتاست‌های اصلی NL4Opt، MAMO و NLP4LP) استفاده می‌شود.
 
 ### نقشه راه فازهای بعدی
 1. **فاز ۱ (انجام شده):** طراحی هسته مدل‌سازی، حلقه اعتبارسنجی و اصلاح خودکار، ۳ رویکرد مجزا و پشتیبانی از ورودی تصویر.
