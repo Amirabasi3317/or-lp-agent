@@ -2,9 +2,11 @@
 
 Pipeline per problem:
   1. Load (question, ground_truth_answer) from `.jsonl` dataset.
-  2. Run `AgnosticLPAgent` with solver-in-the-loop (`core/solver.py`, SciPy HiGHS).
-  3. Compare predicted optimal objective Z*_pred vs ground truth Z*_true.
-  4. Print summary metrics and save detailed report to `benchmark/results/`.
+  2. Optionally skip already-tested problem indices (`--skip-tested`) or retry failed ones (`--retry-failed`).
+  3. Run `AgnosticLPAgent` with solver-in-the-loop (`core/solver.py`, SciPy HiGHS).
+  4. Compare predicted optimal objective Z*_pred vs ground truth Z*_true.
+  5. Save incremental progress to `benchmark/results/progress_<dataset>.json` after every problem
+     so interrupted runs never repeat completed tests.
 """
 
 from __future__ import annotations
@@ -28,6 +30,67 @@ from core.solver import solve_lp_model
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
 
 
+def _progress_path(dataset: str) -> Path:
+    return RESULTS_DIR / f"progress_{dataset}.json"
+
+
+def _load_progress(dataset: str) -> dict[str, dict[str, Any]]:
+    path = _progress_path(dataset)
+    if not path.exists():
+        return {}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    items = data.get("items", {})
+    return {str(k): v for k, v in items.items()}
+
+
+def _save_progress(
+    dataset: str, total_in_dataset: int, items: dict[str, dict[str, Any]]
+) -> Path:
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    tested_count = len(items)
+    solved_count = sum(1 for r in items.values() if str(r.get("status", "")).lower() == "optimal")
+    matched_count = sum(1 for r in items.values() if r.get("matched"))
+    payload = {
+        "dataset": dataset,
+        "updated_at": datetime.now().isoformat(timespec="seconds"),
+        "total_in_dataset": total_in_dataset,
+        "tested_count": tested_count,
+        "remaining_count": max(0, total_in_dataset - tested_count),
+        "solved_count": solved_count,
+        "matched_count": matched_count,
+        "cumulative_accuracy_pct": round(
+            (matched_count / tested_count * 100.0) if tested_count else 0.0, 2
+        ),
+        "items": items,
+    }
+    path = _progress_path(dataset)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return path
+
+
+def _print_progress_summary(
+    dataset: str, total_in_dataset: int, items: dict[str, dict[str, Any]]
+) -> None:
+    tested = len(items)
+    remaining = max(0, total_in_dataset - tested)
+    solved = sum(1 for r in items.values() if str(r.get("status", "")).lower() == "optimal")
+    matched = sum(1 for r in items.values() if r.get("matched"))
+    failed = tested - matched
+    acc = (matched / tested * 100.0) if tested else 0.0
+    print(f"=== Cumulative Progress: {dataset} ===")
+    print(f"  Total problems : {total_in_dataset}")
+    print(f"  Tested         : {tested}")
+    print(f"  Remaining      : {remaining}")
+    print(f"  Solved         : {solved}/{tested}" if tested else "  Solved         : 0/0")
+    print(
+        f"  Matched (Acc)  : {matched}/{tested} ({acc:.1f}%)"
+        if tested
+        else "  Matched (Acc)  : 0/0 (0.0%)"
+    )
+    print(f"  Failed/Mismatch: {failed}")
+    print(f"  Tracker file   : {_progress_path(dataset)}")
+
+
 def _is_match(pred: float | None, gt: float, rel_tol: float) -> tuple[bool, float | None]:
     if pred is None:
         return False, None
@@ -36,16 +99,41 @@ def _is_match(pred: float | None, gt: float, rel_tol: float) -> tuple[bool, floa
     return rel_err <= rel_tol, rel_err
 
 
-def _load_samples(dataset_path: Path, offset: int, limit: int | None) -> list[dict[str, Any]]:
+def _load_all_rows(dataset_path: Path) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     with dataset_path.open("r", encoding="utf-8") as fh:
         for line in fh:
             if line.strip():
                 rows.append(json.loads(line))
-    sliced = rows[offset:]
+    return rows
+
+
+def _select_samples(
+    all_rows: list[dict[str, Any]],
+    items: dict[str, dict[str, Any]],
+    *,
+    offset: int,
+    limit: int | None,
+    skip_tested: bool,
+    retry_failed: bool,
+) -> list[dict[str, Any]]:
+    candidates = all_rows[offset:]
+    if retry_failed:
+        candidates = [
+            row
+            for pos, row in enumerate(candidates, start=offset)
+            if (key := str(row.get("index", pos))) in items and not items[key].get("matched")
+        ]
+    elif skip_tested:
+        candidates = [
+            row
+            for pos, row in enumerate(candidates, start=offset)
+            if str(row.get("index", pos)) not in items
+        ]
+
     if limit is not None:
-        sliced = sliced[:limit]
-    return sliced
+        candidates = candidates[:limit]
+    return candidates
 
 
 def run_benchmark(
@@ -54,14 +142,49 @@ def run_benchmark(
     limit: int | None = 5,
     offset: int = 0,
     rel_tol: float = 1e-4,
+    skip_tested: bool = False,
+    retry_failed: bool = False,
+    status_only: bool = False,
 ) -> dict[str, Any]:
     dataset_path = download_dataset(dataset)
-    samples = _load_samples(dataset_path, offset=offset, limit=limit)
-    agent = AgnosticLPAgent()
+    all_rows = _load_all_rows(dataset_path)
+    total_in_dataset = len(all_rows)
+    items = _load_progress(dataset)
 
+    if status_only:
+        _print_progress_summary(dataset, total_in_dataset, items)
+        return {
+            "dataset": dataset,
+            "total_in_dataset": total_in_dataset,
+            "tested": len(items),
+            "remaining": max(0, total_in_dataset - len(items)),
+        }
+
+    samples = _select_samples(
+        all_rows,
+        items,
+        offset=offset,
+        limit=limit,
+        skip_tested=skip_tested,
+        retry_failed=retry_failed,
+    )
+
+    if not samples:
+        print(f"[Benchmark] No problems selected for dataset='{dataset}'.")
+        _print_progress_summary(dataset, total_in_dataset, items)
+        return {
+            "dataset": dataset,
+            "total": 0,
+            "solved": 0,
+            "matched": 0,
+            "records": [],
+        }
+
+    agent = AgnosticLPAgent()
+    mode = "retry-failed" if retry_failed else ("skip-tested" if skip_tested else "slice")
     print(
-        f"=== OR Agent Benchmark | dataset={dataset} | samples={len(samples)} "
-        f"(offset={offset}) | rel_tol={rel_tol} ==="
+        f"=== OR Agent Benchmark | dataset={dataset} | mode={mode} | "
+        f"selected={len(samples)} (offset={offset}) | rel_tol={rel_tol} ==="
     )
 
     records: list[dict[str, Any]] = []
@@ -70,6 +193,7 @@ def run_benchmark(
 
     for i, sample in enumerate(samples, start=1):
         idx = sample.get("index", offset + i - 1)
+        idx_key = str(idx)
         question = str(sample["question"])
         gt_raw = sample["answer"]
         try:
@@ -90,6 +214,7 @@ def run_benchmark(
             "model": None,
             "elapsed_sec": 0.0,
             "error": None,
+            "tested_at": datetime.now().isoformat(timespec="seconds"),
         }
 
         try:
@@ -117,6 +242,8 @@ def run_benchmark(
 
         record["elapsed_sec"] = round(time.time() - t0, 2)
         records.append(record)
+        items[idx_key] = record
+        _save_progress(dataset, total_in_dataset, items)
 
         tag = "MATCH" if record["matched"] else (record["status"].upper())
         pred_str = (
@@ -137,6 +264,7 @@ def run_benchmark(
 
     summary = {
         "dataset": dataset,
+        "mode": mode,
         "offset": offset,
         "total": total,
         "solved": solved_count,
@@ -154,10 +282,11 @@ def run_benchmark(
     out_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
 
     print("\n" + "=" * 60)
-    print(f"Dataset          : {dataset} (n={total})")
+    print(f"Batch Run        : {dataset} (n={total}, mode={mode})")
     print(f"Solve Rate       : {solved_count}/{total} ({solve_rate:.1f}%)")
     print(f"Optimal Accuracy : {matched_count}/{total} ({accuracy:.1f}%)")
-    print(f"Saved Report     : {out_path}")
+    print(f"Saved Batch      : {out_path}")
+    _print_progress_summary(dataset, total_in_dataset, items)
     print("=" * 60)
     return summary
 
@@ -188,8 +317,31 @@ def main() -> None:
         default=1e-4,
         help="Relative tolerance for matching optimal objective value (default: 1e-4).",
     )
+    parser.add_argument(
+        "--skip-tested",
+        action="store_true",
+        help="Skip problem indices already recorded in progress_<dataset>.json.",
+    )
+    parser.add_argument(
+        "--retry-failed",
+        action="store_true",
+        help="Re-run only problem indices previously recorded as non-matching/failed.",
+    )
+    parser.add_argument(
+        "--status",
+        action="store_true",
+        help="Print cumulative progress summary for the dataset and exit.",
+    )
     args = parser.parse_args()
-    run_benchmark(args.dataset, limit=args.limit, offset=args.offset, rel_tol=args.tol)
+    run_benchmark(
+        args.dataset,
+        limit=args.limit,
+        offset=args.offset,
+        rel_tol=args.tol,
+        skip_tested=args.skip_tested,
+        retry_failed=args.retry_failed,
+        status_only=args.status,
+    )
 
 
 if __name__ == "__main__":

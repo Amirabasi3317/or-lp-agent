@@ -33,12 +33,13 @@ AI agent projects often face a trade-off between **LLM vendor lock-in**, **SDK c
 ### Shared Core (`core/`) & Agent Loop
 
 Both Python agents (`agnostic_agent/` and `antigravity_sdk_agent/`) share the exact same `core/` package:
-- `core/schemas.py` — Pydantic schemas (`LPModel`, `DecisionVariable`, `ObjectiveFunction`, `Constraint`, `ValidationReport`)
+- `core/schemas.py` — Pydantic schemas (`LPModel`, `DecisionVariable`, `ObjectiveFunction`, `Constraint`, `ValidationReport`, `SolutionReport`)
 - `core/prompts.py` — Modeler, Reviewer, and Refinement prompts (text & multimodal)
-- `core/validator.py` — Deterministic structural validator (catches nonlinear terms like variable products/divisions/exponents, invalid bounds, duplicate symbols)
+- `core/validator.py` — Deterministic structural validator (catches nonlinear terms like variable products/divisions/exponents, invalid bounds, duplicate symbols, packed/chained constraints)
+- `core/solver.py` — Safe AST-based LP/MILP numerical solver powered by **SciPy HiGHS** with sensitivity analysis (`Reduced Cost`, `Slack/Surplus`, `Binding`, `Shadow Price`) and solver-in-the-loop feedback
 - `core/media.py` — Image loader & base64/multimodal payload builder
 - `core/parsing.py` — Robust JSON extraction from LLM responses
-- `core/formatter.py` — Renders `LPModel` to Markdown/LaTeX and JSON
+- `core/formatter.py` — Renders `LPModel` (and `SolutionReport`) to Markdown/LaTeX and JSON
 
 ```text
 Problem Input (Text and/or Image)
@@ -47,13 +48,14 @@ Problem Input (Text and/or Image)
   [1] Initial Formulation (LLM Modeler) ──► LPModel (JSON)
               │
               ▼
-  [2] Dual Validation:
+  [2] Dual Validation + Solver-in-the-Loop:
       • Deterministic Checks (core/validator.py)
       • Semantic Audit (LLM Reviewer)
+      • Numerical Solve & Sensitivity (core/solver.py — SciPy HiGHS)
               │
-              ├── Issues found? ──► [3] Auto-Refinement ──► back to [2]
+              ├── Issues / Infeasible / Error? ──► [3] Auto-Refinement ──► back to [2]
               │
-              └── Valid ──► Final Outputs (.md + .json)
+              └── Valid & Solved ──► Final Outputs (.md + .json + SolutionReport)
 ```
 
 ### Quickstart
@@ -66,11 +68,14 @@ pip install -r agnostic_agent/requirements.txt
 Copy-Item agnostic_agent/.env.example agnostic_agent/.env
 # Add your API key in agnostic_agent/.env
 
-# Run with a text problem
+# Run with a text problem (solves numerically by default; pass --no-solve to skip)
 python main.py --backend agnostic --file examples/production_fa.txt
 
 # Run with a problem image (screenshot / photo)
 python main.py --backend agnostic --image path/to/problem.png
+
+# Run the local Web UI (RTL Persian/English, Dark/Light theme, solver & sensitivity tables)
+python web_ui.py
 
 # Run interactively
 python main.py
@@ -110,13 +115,15 @@ Open this repository as a Workspace in Google Antigravity. The skill at `.agents
 
 ```text
 or-lp-agent/
-├── core/                           # Shared schemas, prompts, validator, media, parser, formatter
-├── agnostic_agent/                 # Approach 1: Model-agnostic Python agent (text + image)
+├── core/                           # Shared schemas, prompts, validator, SciPy HiGHS solver, media, parser, formatter
+├── agnostic_agent/                 # Approach 1: Model-agnostic Python agent (text + image + auto-failover)
 ├── antigravity_sdk_agent/          # Approach 2: Google Antigravity Python SDK agent
 ├── antigravity_skill/              # Approach 3: Antigravity chat skill
 ├── .agents/skills/lp-modeler/      # Auto-discovered Antigravity skill location
+├── benchmark/                      # Dataset downloader & optimal-value evaluator with progress tracking
 ├── examples/                       # Sample LP problems (English & Persian)
 ├── main.py                         # Unified interactive & CLI entry point
+├── web_ui.py                       # Lightweight zero-dependency local Web UI (RTL + solver output)
 ├── .gitignore
 └── README.md
 ```
@@ -125,9 +132,22 @@ or-lp-agent/
 
 Because mathematical formulations for a Linear Programming problem are **not unique** (variable names, equivalent algebraic rearrangements, or constraint ordering may vary), string-matching formulas is unreliable. Following standard Operations Research LLM evaluation practices, we evaluate our agent using **Execution / Optimal-Value Accuracy**:
 
-1. The agent formulates the natural-language problem into a structured `LPModel`.
-2. A numerical LP/MILP solver (`PuLP` / CBC) solves the formulated model to obtain the predicted optimal objective value $Z^*_{\text{pred}}$.
-3. $Z^*_{\text{pred}}$ is compared against the verified ground-truth optimal objective value $Z^*_{\text{true}}$ within a relative tolerance (e.g., $|Z^*_{\text{pred}} - Z^*_{\text{true}}| / \max(1, |Z^*_{\text{true}}|) \le 10^{-4}$).
+1. The agent formulates the natural-language problem into a structured `LPModel` (with solver-in-the-loop feedback).
+2. The unified numerical LP/MILP solver (`core/solver.py` — **SciPy HiGHS**) solves the formulated model to obtain the predicted optimal objective value $Z^*_{\text{pred}}$.
+3. $Z^*_{\text{pred}}$ is compared against the verified ground-truth optimal objective value $Z^*_{\text{true}}$ within a relative tolerance (default: $|Z^*_{\text{pred}} - Z^*_{\text{true}}| / \max(1, |Z^*_{\text{true}}|) \le 10^{-4}$).
+
+**Duplicate-free Incremental Tracking:**  
+Every evaluated problem is recorded immediately (by its unique dataset `index`) in `benchmark/results/progress_<dataset>.json` (git-ignored):
+```powershell
+# Show cumulative progress without calling any LLM
+python benchmark/evaluate.py --dataset nl4opt --status
+
+# Run the next 10 untested problems without repeating earlier tests
+python benchmark/evaluate.py --dataset nl4opt --limit 10 --skip-tested
+
+# Re-run only previously failed/mismatched problems
+python benchmark/evaluate.py --dataset nl4opt --limit 10 --retry-failed
+```
 
 #### Target Benchmark Datasets (in Priority Order)
 | Priority | Dataset | Split(s) | Problems | Description |
@@ -139,9 +159,9 @@ Because mathematical formulations for a Linear Programming problem are **not uni
 > **Dataset Attribution:** Raw benchmark files are not committed to this repository. For unified evaluation with verified numerical ground-truth optimal values (`question`, `answer`), we use the cleaned `.jsonl` test sets published in [antgroup/LLMOPT](https://github.com/antgroup/LLMOPT) alongside citations to the original NL4Opt, MAMO, and NLP4LP benchmarks.
 
 ### Roadmap
-1. **Phase 1 (Done):** Structured LP modeling core, dual validation/refinement loop, 3 agent approaches, and multimodal image input.
-2. **Phase 2 (Next):** Connect a numerical solver (`PuLP` / `SciPy` / `OR-Tools`) directly to the `LPModel` JSON output for solving and sensitivity analysis.
-3. **Phase 3 (Planned):** Benchmark suite on standard Operations Research problems + web UI (`Streamlit`).
+1. **Phase 1 (Done):** Structured LP modeling core, dual validation/refinement loop, 3 agent approaches, multimodal image input, and multi-provider auto-failover.
+2. **Phase 2 (Done):** Unified numerical LP/MILP solver (`core/solver.py` — **SciPy HiGHS**) with sensitivity analysis (`Reduced Cost`, `Slack/Surplus`, `Binding`, `Shadow Price`) and solver-in-the-loop feedback.
+3. **Phase 3 (In Progress):** Optimal-value benchmark suite (`NL4Opt`, `MAMO`, `NLP4LP`) with incremental progress tracking (`--skip-tested` / `--retry-failed` / `--status`) and local RTL Web UI (`web_ui.py`).
 
 ---
 
@@ -176,11 +196,12 @@ Because mathematical formulations for a Linear Programming problem are **not uni
 
 هر دو نسخه پایتونی (`agnostic_agent` و `antigravity_sdk_agent`) مستقیماً به پوشه `core/` وصل هستند؛ بنابراین هر بهبودی در منطق مدل‌سازی، پرامپت‌ها یا اعتبارسنجی به صورت خودکار روی هر دو اعمال می‌شود:
 
-- **`core/schemas.py`**: اسکیماهای Pydantic (`LPModel`، متغیرها، تابع هدف، محدودیت‌ها و گزارش اعتبارسنجی).
+- **`core/schemas.py`**: اسکیماهای Pydantic (`LPModel`، متغیرها، تابع هدف، محدودیت‌ها، گزارش اعتبارسنجی و `SolutionReport`).
 - **`core/prompts.py`**: پرامپت‌های مدل‌ساز، بازبین و اصلاح‌کننده (پشتیبانی از متن و تصویر).
-- **`core/validator.py`**: اعتبارسنج قطعی برای کشف عبارات غیرخطی (ضرب/تقسیم متغیرها، توان)، تداخل حدود و نمادهای تکراری.
+- **`core/validator.py`**: اعتبارسنج قطعی برای کشف عبارات غیرخطی (ضرب/تقسیم متغیرها، توان)، تداخل حدود، نمادهای تکراری و قیود چسبیده/زنجیره‌ای.
+- **`core/solver.py`**: حل‌کننده عددی LP/MILP مبتنی بر **SciPy HiGHS** همراه با تحلیل حساسیت (`Reduced Cost`، `Slack/Surplus`، `Binding`، `Shadow Price`) و حلقه بازخورد `solver-in-the-loop`.
 - **`core/media.py`**: بارگذاری تصویر و تبدیل به فرمت چندرسانه‌ای (Multimodal).
-- **`core/parsing.py`** و **`core/formatter.py`**: استخراج امن JSON و خروجی Markdown/LaTeX و JSON.
+- **`core/parsing.py`** و **`core/formatter.py`**: استخراج امن JSON و خروجی Markdown/LaTeX (همراه با جداول حل عددی و تحلیل حساسیت) و JSON.
 
 ### راهنمای سریع اجرا
 
@@ -192,11 +213,14 @@ pip install -r agnostic_agent/requirements.txt
 Copy-Item agnostic_agent/.env.example agnostic_agent/.env
 # کلید API را در agnostic_agent/.env قرار دهید
 
-# اجرا با فایل متنی
+# اجرا با فایل متنی (به صورت پیش‌فرض حل عددی هم انجام می‌دهد؛ برای رد کردن --no-solve بگذارید)
 python main.py --backend agnostic --file examples/production_fa.txt
 
 # اجرا با عکس صورت مسئله (مثلاً عکس از کتاب یا جزوه)
 python main.py --backend agnostic --image path/to/problem.png
+
+# اجرای رابط وب محلی (RTL فارسی/انگلیسی، تم تیره/روشن و جدول تحلیل حساسیت)
+python web_ui.py
 
 # اجرای منوی تعاملی
 python main.py
@@ -219,9 +243,22 @@ python main.py --backend antigravity --file examples/transport_en.txt
 
 از آنجایی که مدل‌سازی ریاضی یک مسئله بهینه‌سازی خطی **یکتا نیست** (نام متغیرها، شکل‌های جبری معادل یا ترتیب محدودیت‌ها می‌تواند متفاوت باشد)، مقایسه متنی فرمول‌ها معیار دقیقی محسوب نمی‌شود. مطابق استاندارد مقالات علمی این حوزه، از معیار **Execution / Optimal-Value Accuracy (دقت مقدار بهینه)** استفاده می‌کنیم:
 
-1. ایجنت صورت مسئله را به مدل ساختاریافته `LPModel` تبدیل می‌کند.
-2. مدل توسط یک حل‌کننده عددی (`PuLP` / CBC) حل می‌شود تا مقدار بهینه تابع هدف ($Z^*_{\text{pred}}$) به دست آید.
+1. ایجنت صورت مسئله را به مدل ساختاریافته `LPModel` تبدیل می‌کند (با حلقه اصلاح `solver-in-the-loop`).
+2. مدل توسط حل‌کننده یکپارچه **`core/solver.py` (SciPy HiGHS)** حل می‌شود تا مقدار بهینه تابع هدف ($Z^*_{\text{pred}}$) به دست آید.
 3. مقدار $Z^*_{\text{pred}}$ با مقدار بهینه مرجع ($Z^*_{\text{true}}$) با تلورانس نسبی $10^{-4}$ مقایسه می‌شود.
+
+**ثبت پیشرفت و جلوگیری از تست تکراری:**  
+نتیجه هر مسئله بلافاصله (بر اساس `index` یکتای آن) در فایل `benchmark/results/progress_<dataset>.json` ذخیره می‌شود:
+```powershell
+# مشاهده خلاصه پیشرفت بدون مصرف سهمیه API
+python benchmark/evaluate.py --dataset nl4opt --status
+
+# تست ۱۰ مسئله جدید بدون تکرار مسائل قبلی
+python benchmark/evaluate.py --dataset nl4opt --limit 10 --skip-tested
+
+# تست مجدد فقط مسائل خطادار
+python benchmark/evaluate.py --dataset nl4opt --limit 10 --retry-failed
+```
 
 #### دیتاست‌های ارزیابی (به ترتیب اولویت)
 | اولویت | دیتاست | زیرمجموعه(ها) | تعداد مسئله | توضیح |
@@ -232,7 +269,7 @@ python main.py --backend antigravity --file examples/transport_en.txt
 
 > **منبع داده‌ها (Attribution):** فایل‌های دیتاست در این مخزن کپی نمی‌شوند. برای ارزیابی یکپارچه با مقدار عددی بهینه مرجع (`question` و `answer`)، از نسخه پاکسازی‌شده `.jsonl` منتشرشده در مخزن [antgroup/LLMOPT](https://github.com/antgroup/LLMOPT) (با ارجاع به دیتاست‌های اصلی NL4Opt، MAMO و NLP4LP) استفاده می‌شود.
 
-### نقشه راه فازهای بعدی
-1. **فاز ۱ (انجام شده):** طراحی هسته مدل‌سازی، حلقه اعتبارسنجی و اصلاح خودکار، ۳ رویکرد مجزا و پشتیبانی از ورودی تصویر.
-2. **فاز ۲ (آینده):** اتصال ماژول **Solver عددی** (`PuLP` / `SciPy` / `OR-Tools`) به خروجی JSON برای حل مدل و تحلیل حساسیت.
-3. **فاز ۳ (آینده):** بنچمارک روی مسائل استاندارد تحقیق در عملیات و ساخت رابط کاربری وب (`Streamlit`).
+### نقشه راه فازهای پروژه
+1. **فاز ۱ (انجام شده):** طراحی هسته مدل‌سازی، حلقه اعتبارسنجی و اصلاح خودکار، ۳ رویکرد مجزا، پشتیبانی از ورودی تصویر و `Auto-Fallback`.
+2. **فاز ۲ (انجام شده):** اتصال حل‌کننده عددی یکپارچه **`core/solver.py` (SciPy HiGHS)** همراه با تحلیل حساسیت (`Reduced Cost`، `Slack/Surplus`، `Binding`، `Shadow Price`) و `solver-in-the-loop`.
+3. **فاز ۳ (در حال انجام):** اجرای بنچمارک روی `NL4Opt`، `MAMO` و `NLP4LP` با ثبت پیشرفت خودکار (`--skip-tested` / `--retry-failed` / `--status`) و رابط وب محلی (`web_ui.py`).
