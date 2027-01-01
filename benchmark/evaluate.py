@@ -2,10 +2,9 @@
 
 Pipeline per problem:
   1. Load (question, ground_truth_answer) from `.jsonl` dataset.
-  2. Run `AgnosticLPAgent` to formulate structured `LPModel`.
-  3. Solve `LPModel` numerically using `solver.solve_lp_model` (PuLP CBC).
-  4. Compare predicted optimal objective Z*_pred vs ground truth Z*_true.
-  5. Print summary metrics and save detailed report to `benchmark/results/`.
+  2. Run `AgnosticLPAgent` with solver-in-the-loop (`core/solver.py`, SciPy HiGHS).
+  3. Compare predicted optimal objective Z*_pred vs ground truth Z*_true.
+  4. Print summary metrics and save detailed report to `benchmark/results/`.
 """
 
 from __future__ import annotations
@@ -24,7 +23,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from agnostic_agent import AgnosticLPAgent
 from benchmark.download_datasets import DATASET_FILES, download_dataset
-from solver import solve_lp_model
+from core.solver import solve_lp_model
 
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
 
@@ -94,18 +93,18 @@ def run_benchmark(
         }
 
         try:
-            agent_res = agent.model_problem(question, verbose=False)
-            solve_res = solve_lp_model(agent_res.model)
+            agent_res = agent.model_problem(question, solve=True, verbose=False)
+            solve_res = agent_res.solution or solve_lp_model(agent_res.model)
 
             record["iterations"] = agent_res.iterations
             record["provider"] = agent_res.provider
             record["model"] = agent_res.model_name
             record["status"] = solve_res.status
             record["predicted_objective"] = solve_res.objective_value
-            record["error"] = solve_res.error
-            record["variable_values"] = solve_res.variable_values
+            record["error"] = None if solve_res.status == "optimal" else solve_res.message
+            record["variable_values"] = {v.symbol: v.value for v in solve_res.variables}
 
-            if solve_res.status == "Optimal" and solve_res.objective_value is not None:
+            if solve_res.status == "optimal" and solve_res.objective_value is not None:
                 solved_count += 1
                 if gt is not None:
                     matched, rel_err = _is_match(solve_res.objective_value, gt, rel_tol)

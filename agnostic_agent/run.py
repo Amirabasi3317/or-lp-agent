@@ -35,6 +35,11 @@ def main() -> None:
         default="",
         help="Optional extra text instructions alongside an image.",
     )
+    parser.add_argument(
+        "--no-solve",
+        action="store_true",
+        help="Skip numerical solving with SciPy HiGHS.",
+    )
     args = parser.parse_args()
 
     if not args.file and not args.image:
@@ -46,7 +51,12 @@ def main() -> None:
 
     stem = args.file.stem if args.file else args.image[0].stem
     agent = AgnosticLPAgent()
-    result = agent.model_problem(problem_text, image_paths=args.image, verbose=True)
+    result = agent.model_problem(
+        problem_text,
+        image_paths=args.image,
+        solve=not args.no_solve,
+        verbose=True,
+    )
 
     print("\n" + result.markdown)
 
