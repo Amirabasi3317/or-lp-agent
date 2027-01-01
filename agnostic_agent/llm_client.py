@@ -175,19 +175,30 @@ class GeminiNativeClient(BaseLLMClient):
 
 
 class FallbackLLMClient(BaseLLMClient):
-    """Automatically fails over across multiple LLM providers/models on rate limits or errors."""
+    """Automatically fails over across multiple LLM providers/models on rate limits or errors.
+
+    Includes a lightweight circuit-breaker cooldown: any provider that returns HTTP 429
+    is skipped for `cooldown_seconds` (default 60s) so consecutive requests go straight to
+    healthy providers without wasting latency.
+    """
 
     def __init__(
         self,
         entries: Sequence[tuple[LLMConfig, BaseLLMClient]],
         *,
         verbose: bool = True,
+        cooldown_seconds: float = 60.0,
     ) -> None:
         if not entries:
             raise ValueError("FallbackLLMClient requires at least one (LLMConfig, BaseLLMClient) entry.")
         self.entries = list(entries)
         self.verbose = verbose
+        self.cooldown_seconds = cooldown_seconds
         self.last_used_config = self.entries[0][0]
+        self._cooldown_until: dict[str, float] = {}
+
+    def _is_in_cooldown(self, cfg: LLMConfig, now: float) -> bool:
+        return self._cooldown_until.get(cfg.label, 0.0) > now
 
     def chat(
         self,
@@ -197,22 +208,48 @@ class FallbackLLMClient(BaseLLMClient):
         json_mode: bool = True,
     ) -> str:
         needs_vision = _messages_have_images(messages)
-        errors: list[str] = []
+        now = time.monotonic()
 
-        for idx, (cfg, client) in enumerate(self.entries):
+        eligible: list[tuple[LLMConfig, BaseLLMClient]] = []
+        for cfg, client in self.entries:
             if needs_vision and not cfg.supports_vision:
                 if self.verbose:
                     print(
                         f"[FallbackLLM] Skipping '{cfg.label}' (text-only model; request contains image)"
                     )
                 continue
+            eligible.append((cfg, client))
 
-            remaining_eligible = [
-                c
-                for c, _ in self.entries[idx + 1 :]
-                if not needs_vision or c.supports_vision
-            ]
-            has_more = bool(remaining_eligible)
+        if not eligible:
+            raise RuntimeError(
+                "No configured provider supports vision/image inputs. "
+                "Enable at least one provider with `supports_vision: true`."
+            )
+
+        active = [(c, cl) for c, cl in eligible if not self._is_in_cooldown(c, now)]
+        if active:
+            if self.verbose and len(active) < len(eligible):
+                skipped = [
+                    f"{c.label} ({int(self._cooldown_until[c.label] - now)}s)"
+                    for c, _ in eligible
+                    if self._is_in_cooldown(c, now)
+                ]
+                print(f"[FallbackLLM] Cooldown active, skipping: {', '.join(skipped)}")
+            candidates = active
+        else:
+            # All eligible providers are cooling down; try the one expiring soonest
+            candidates = sorted(
+                eligible, key=lambda pair: self._cooldown_until.get(pair[0].label, 0.0)
+            )
+            if self.verbose:
+                print(
+                    f"[FallbackLLM] All eligible providers are in cooldown; trying '{candidates[0][0].label}' first."
+                )
+
+        errors: list[str] = []
+        for idx, (cfg, client) in enumerate(candidates):
+            remaining_candidates = [c for c, _ in candidates[idx + 1 :]]
+            has_more = bool(remaining_candidates)
 
             try:
                 result = client.chat(
@@ -220,6 +257,7 @@ class FallbackLLMClient(BaseLLMClient):
                     temperature=temperature,
                     json_mode=json_mode,
                 )
+                self._cooldown_until.pop(cfg.label, None)
                 self.last_used_config = cfg
                 return result
             except Exception as exc:
@@ -231,26 +269,26 @@ class FallbackLLMClient(BaseLLMClient):
                     or "429" in err_msg
                     or "RateLimit" in err_name
                 )
+                if is_rate_limit and self.cooldown_seconds > 0:
+                    self._cooldown_until[cfg.label] = time.monotonic() + self.cooldown_seconds
                 if self.verbose:
+                    cd_note = (
+                        f" [cooldown {int(self.cooldown_seconds)}s]"
+                        if is_rate_limit and self.cooldown_seconds > 0
+                        else ""
+                    )
                     action = (
                         "switching to next provider..."
                         if has_more
                         else "no more eligible providers left."
                     )
                     print(
-                        f"[FallbackLLM] '{cfg.label}' failed ({err_name}: {err_msg}) -> {action}"
+                        f"[FallbackLLM] '{cfg.label}' failed ({err_name}: {err_msg}){cd_note} -> {action}"
                     )
                 if has_more and is_rate_limit:
-                    next_cfg = remaining_eligible[0]
-                    # Only brief backoff when the next candidate shares the same provider/key
+                    next_cfg = remaining_candidates[0]
                     if next_cfg.provider == cfg.provider and next_cfg.api_key == cfg.api_key:
                         time.sleep(2.0)
-
-        if not errors:
-            raise RuntimeError(
-                "No configured provider supports vision/image inputs. "
-                "Enable at least one provider with `supports_vision: true`."
-            )
 
         joined = "\n  - ".join(errors)
         raise RuntimeError(f"All LLM providers failed:\n  - {joined}")
