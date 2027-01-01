@@ -207,7 +207,9 @@ def run_benchmark(
             "ground_truth": gt,
             "status": "AgentError",
             "predicted_objective": None,
+            "lp_relaxation_objective": None,
             "matched": False,
+            "matched_via_relaxation": False,
             "rel_error": None,
             "iterations": 0,
             "provider": None,
@@ -226,6 +228,7 @@ def run_benchmark(
             record["model"] = agent_res.model_name
             record["status"] = solve_res.status
             record["predicted_objective"] = solve_res.objective_value
+            record["lp_relaxation_objective"] = solve_res.lp_relaxation_objective
             record["error"] = None if solve_res.status == "optimal" else solve_res.message
             record["variable_values"] = {v.symbol: v.value for v in solve_res.variables}
 
@@ -237,6 +240,9 @@ def run_benchmark(
                     record["rel_error"] = rel_err
                     if matched:
                         matched_count += 1
+                    elif solve_res.lp_relaxation_objective is not None:
+                        rel_match, _ = _is_match(solve_res.lp_relaxation_objective, gt, rel_tol)
+                        record["matched_via_relaxation"] = rel_match
         except Exception as exc:
             record["error"] = f"{type(exc).__name__}: {exc}"
 
@@ -245,16 +251,26 @@ def run_benchmark(
         items[idx_key] = record
         _save_progress(dataset, total_in_dataset, items)
 
-        tag = "MATCH" if record["matched"] else (record["status"].upper())
+        tag = (
+            "MATCH"
+            if record["matched"]
+            else ("RELAX-MAT" if record.get("matched_via_relaxation") else record["status"].upper())
+        )
         pred_str = (
             f"{record['predicted_objective']:.4g}"
             if record["predicted_objective"] is not None
             else "None"
         )
+        relax_note = (
+            f" | lp_rel={record['lp_relaxation_objective']:.4g}"
+            if record.get("lp_relaxation_objective") is not None
+            and not record["matched"]
+            else ""
+        )
         print(
             f"[{i}/{len(samples)}] idx={idx} | {tag:<10} | "
             f"pred={pred_str:<10} | true={gt} | "
-            f"iter={record['iterations']} | {record['elapsed_sec']}s"
+            f"iter={record['iterations']} | {record['elapsed_sec']}s{relax_note}"
             + (f" | err={record['error']}" if record["error"] else "")
         )
 

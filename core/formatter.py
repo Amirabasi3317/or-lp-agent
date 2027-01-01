@@ -152,6 +152,17 @@ def format_lp_markdown(
                 if is_fa
                 else f"- **Optimal Objective ($Z^*$):** `{solution.objective_value:g}`{unit_part}"
             )
+            if solution.is_milp and solution.lp_relaxation_objective is not None:
+                gap_str = (
+                    f" (`gap = {solution.integrality_gap:g}`)"
+                    if solution.integrality_gap is not None
+                    else ""
+                )
+                lines.append(
+                    f"- **آزادسازی پیوسته (LP Relaxation, $Z^*_{{LP}}$):** `{solution.lp_relaxation_objective:g}`{unit_part}{gap_str}"
+                    if is_fa
+                    else f"- **Continuous LP Relaxation ($Z^*_{{LP}}$):** `{solution.lp_relaxation_objective:g}`{unit_part}{gap_str}"
+                )
         elif solution.message:
             lines.append(
                 f"- **توضیح:** {solution.message}"

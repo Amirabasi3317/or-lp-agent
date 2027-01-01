@@ -339,11 +339,35 @@ def solve_lp_model(model: LPModel) -> SolutionReport:
                         shadow_price=None,
                     )
                 )
+            # Also compute continuous LP relaxation for MILPs to report integrality gap
+            lp_relax_obj: Optional[float] = None
+            int_gap: Optional[float] = None
+            try:
+                rel_res = linprog(
+                    c=c_vec,
+                    A_ub=np.vstack(A_ub) if A_ub else None,
+                    b_ub=np.array(b_ub, dtype=float) if A_ub else None,
+                    A_eq=np.vstack(A_eq) if A_eq else None,
+                    b_eq=np.array(b_eq, dtype=float) if A_eq else None,
+                    bounds=var_bounds_list,
+                    method="highs",
+                )
+                if rel_res.success:
+                    lp_relax_obj = round(
+                        float(-rel_res.fun + obj_const if is_max else rel_res.fun + obj_const),
+                        6,
+                    )
+                    int_gap = round(abs(lp_relax_obj - obj_val), 6)
+            except Exception:
+                pass
+
             return SolutionReport(
                 solver="scipy-highs-milp",
                 status="optimal",
                 is_milp=True,
                 objective_value=round(obj_val, 6),
+                lp_relaxation_objective=lp_relax_obj,
+                integrality_gap=int_gap,
                 variables=var_sols,
                 constraints=con_sols,
                 message="Optimal MILP solution found (HiGHS).",

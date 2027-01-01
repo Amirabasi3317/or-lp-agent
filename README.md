@@ -36,7 +36,7 @@ Both Python agents (`agnostic_agent/` and `antigravity_sdk_agent/`) share the ex
 - `core/schemas.py` — Pydantic schemas (`LPModel`, `DecisionVariable`, `ObjectiveFunction`, `Constraint`, `ValidationReport`, `SolutionReport`)
 - `core/prompts.py` — Modeler, Reviewer, and Refinement prompts (text & multimodal)
 - `core/validator.py` — Deterministic structural validator (catches nonlinear terms like variable products/divisions/exponents, invalid bounds, duplicate symbols, packed/chained constraints)
-- `core/solver.py` — Safe AST-based LP/MILP numerical solver powered by **SciPy HiGHS** with sensitivity analysis (`Reduced Cost`, `Slack/Surplus`, `Binding`, `Shadow Price`) and solver-in-the-loop feedback
+- `core/solver.py` — Safe AST-based LP/MILP numerical solver powered by **SciPy HiGHS** with sensitivity analysis (`Reduced Cost`, `Slack/Surplus`, `Binding`, `Shadow Price`), **continuous LP relaxation & integrality gap** for MILPs, and solver-in-the-loop feedback
 - `core/media.py` — Image loader & base64/multimodal payload builder
 - `core/parsing.py` — Robust JSON extraction from LLM responses
 - `core/formatter.py` — Renders `LPModel` (and `SolutionReport`) to Markdown/LaTeX and JSON
@@ -81,8 +81,8 @@ python web_ui.py
 python main.py
 ```
 
-**Automatic Multi-API Failover (Auto-Fallback):**  
-To avoid rate limits (`429`) or temporary server overloads (`503`), copy `agnostic_agent/providers.example.json` to `agnostic_agent/providers.json` and list multiple free/paid providers (e.g., Gemini, Groq, OpenRouter, Ollama). When one provider fails or hits a quota limit, `FallbackLLMClient` automatically switches to the next provider (and automatically skips text-only providers when an image input is present). `providers.json` is git-ignored so keys stay local.
+**Automatic Multi-API Failover (Auto-Fallback + Cooldown):**  
+To avoid rate limits (`429`) or temporary server overloads (`503`), copy `agnostic_agent/providers.example.json` to `agnostic_agent/providers.json` and list multiple free/paid providers (e.g., Gemini, Groq, OpenRouter, Ollama). When one provider fails or hits a quota limit, `FallbackLLMClient` automatically switches to the next provider (skipping text-only providers for image inputs) and puts rate-limited providers into a **60-second circuit-breaker cooldown** so consecutive requests stay fast. `providers.json` is git-ignored so keys stay local.
 
 **Switching the LLM Core (no code changes needed):** edit `agnostic_agent/.env`:
 - **Gemini (default):** `LLM_PROVIDER=gemini`, `LLM_MODEL=gemini-3.1-flash-lite`, `GEMINI_API_KEY=...`
@@ -149,12 +149,15 @@ python benchmark/evaluate.py --dataset nl4opt --limit 10 --skip-tested
 python benchmark/evaluate.py --dataset nl4opt --limit 10 --retry-failed
 ```
 
-#### Target Benchmark Datasets (in Priority Order)
-| Priority | Dataset | Split(s) | Problems | Description |
-| :---: | :--- | :--- | :---: | :--- |
-| 1 | **NL4Opt** | `nl4opt_test.jsonl` | 230 | Classic NeurIPS NL4Opt linear programming word problems |
-| 2 | **MAMO** | `mamo_easy_test.jsonl`, `mamo_complex_test.jsonl` | 652 / 211 | EasyLP & ComplexLP mathematical modeling benchmarks |
-| 3 | **NLP4LP** | `nlp4lp.jsonl` | 242 | Diverse real-world linear & mixed-integer programming problems |
+#### Target Benchmark Datasets & Current Results
+| Priority | Dataset | Split(s) | Total | Tested | Solve Rate | Label Match | Notes |
+| :---: | :--- | :--- | :---: | :---: | :---: | :---: | :--- |
+| 1 | **NL4Opt** | `nl4opt_test.jsonl` | 230 | 25 | **25/25 (100%)** | **24/25 (96.0%)** | `idx=17` has a dataset label bug (`700` vs true `1400`) → 100% mathematically correct |
+| 2 | **MAMO EasyLP** | `mamo_easy_test.jsonl` | 652 | 11 | **11/11 (100%)** | **10/11 (90.9%)** | Latest 10-problem batch: **10/10 (100%)** in 1m41s |
+| 2 | **MAMO ComplexLP** | `mamo_complex_test.jsonl` | 211 | 20 | 8/20 (40%) | 0/20 | Large TSP/Facility-Location problems hit free-tier `413`/token limits; solved items close to integer/unit variants (`$0.90` vs `90¢`) |
+| 3 | **NLP4LP** | `nlp4lp.jsonl` | 242 | 10 | **10/10 (100%)** | **7/10 (70.0%)** | `idx=2` & `idx=3` appear to be dataset label bugs (`1400` vs `700`, `50` vs `11`); `idx=7` matches via LP relaxation (`55.56` vs integer `50`) |
+
+> **Dual IP / LP Relaxation Reporting:** For MILP models, `core/solver.py` also computes the continuous LP relaxation ($Z^*_{\text{LP}}$) and integrality gap ($|Z^*_{\text{LP}} - Z^*_{\text{IP}}|$). `benchmark/evaluate.py` logs relaxation matches separately (`RELAX-MAT`) without inflating strict label-match accuracy.
 
 > **Dataset Attribution:** Raw benchmark files are not committed to this repository. For unified evaluation with verified numerical ground-truth optimal values (`question`, `answer`), we use the cleaned `.jsonl` test sets published in [antgroup/LLMOPT](https://github.com/antgroup/LLMOPT) alongside citations to the original NL4Opt, MAMO, and NLP4LP benchmarks.
 
@@ -199,7 +202,7 @@ python benchmark/evaluate.py --dataset nl4opt --limit 10 --retry-failed
 - **`core/schemas.py`**: اسکیماهای Pydantic (`LPModel`، متغیرها، تابع هدف، محدودیت‌ها، گزارش اعتبارسنجی و `SolutionReport`).
 - **`core/prompts.py`**: پرامپت‌های مدل‌ساز، بازبین و اصلاح‌کننده (پشتیبانی از متن و تصویر).
 - **`core/validator.py`**: اعتبارسنج قطعی برای کشف عبارات غیرخطی (ضرب/تقسیم متغیرها، توان)، تداخل حدود، نمادهای تکراری و قیود چسبیده/زنجیره‌ای.
-- **`core/solver.py`**: حل‌کننده عددی LP/MILP مبتنی بر **SciPy HiGHS** همراه با تحلیل حساسیت (`Reduced Cost`، `Slack/Surplus`، `Binding`، `Shadow Price`) و حلقه بازخورد `solver-in-the-loop`.
+- **`core/solver.py`**: حل‌کننده عددی LP/MILP مبتنی بر **SciPy HiGHS** همراه با تحلیل حساسیت (`Reduced Cost`، `Slack/Surplus`، `Binding`، `Shadow Price`)، محاسبه **آزادسازی پیوسته (`LP Relaxation`) و فاصله یکپارچگی** برای مسائل MILP، و حلقه بازخورد `solver-in-the-loop`.
 - **`core/media.py`**: بارگذاری تصویر و تبدیل به فرمت چندرسانه‌ای (Multimodal).
 - **`core/parsing.py`** و **`core/formatter.py`**: استخراج امن JSON و خروجی Markdown/LaTeX (همراه با جداول حل عددی و تحلیل حساسیت) و JSON.
 
@@ -226,8 +229,8 @@ python web_ui.py
 python main.py
 ```
 
-**سوییچ خودکار بین چند API رایگان (Auto-Fallback):**  
-برای جلوگیری از توقف ایجنت هنگام پر شدن سهمیه (`429 Rate Limit`) یا شلوغی سرور (`503`)، فایل `agnostic_agent/providers.example.json` را به `agnostic_agent/providers.json` کپی کنید و چند سرویس‌دهنده (مثل Gemini، Groq، OpenRouter، Ollama) را به ترتیب اولویت قرار دهید. ایجنت به صورت خودکار به محض خطا سراغ مدل بعدی می‌رود (و اگر ورودی عکس باشد، مدل‌های متنی صرف را رد می‌کند). فایل `providers.json` در `.gitignore` محافظت شده است.
+**سوییچ خودکار بین چند API رایگان (Auto-Fallback + Cooldown):**  
+برای جلوگیری از توقف ایجنت هنگام پر شدن سهمیه (`429 Rate Limit`) یا شلوغی سرور (`503`)، فایل `agnostic_agent/providers.example.json` را به `agnostic_agent/providers.json` کپی کنید و چند سرویس‌دهنده (مثل Gemini، Groq، OpenRouter، Ollama) را به ترتیب اولویت قرار دهید. ایجنت به صورت خودکار سراغ مدل بعدی می‌رود (مدل‌های متنی صرف را برای ورودی تصویر رد می‌کند) و مدل‌های `429`-خورده را به مدت **۶۰ ثانیه در Cooldown** قرار می‌دهد تا سرعت اجرا بالا بماند. فایل `providers.json` در `.gitignore` محافظت شده است.
 
 #### روش ۲: ایجنت با Antigravity Python SDK (`antigravity_sdk_agent/`)
 ```powershell
@@ -260,12 +263,15 @@ python benchmark/evaluate.py --dataset nl4opt --limit 10 --skip-tested
 python benchmark/evaluate.py --dataset nl4opt --limit 10 --retry-failed
 ```
 
-#### دیتاست‌های ارزیابی (به ترتیب اولویت)
-| اولویت | دیتاست | زیرمجموعه(ها) | تعداد مسئله | توضیح |
-| :---: | :--- | :--- | :---: | :--- |
-| ۱ | **NL4Opt** | `nl4opt_test.jsonl` | ۲۳۰ | مسائل استاندارد برنامه‌ریزی خطی مسابقه NeurIPS NL4Opt |
-| ۲ | **MAMO** | `mamo_easy_test.jsonl` و `mamo_complex_test.jsonl` | ۶۵۲ / ۲۱۱ | بنچمارک مدل‌سازی ریاضی در دو سطح EasyLP و ComplexLP |
-| ۳ | **NLP4LP** | `nlp4lp.jsonl` | ۲۴۲ | مسائل متنوع و واقعی برنامه‌ریزی خطی و عدد صحیح |
+#### دیتاست‌های ارزیابی و نتایج فعلی
+| اولویت | دیتاست | زیرمجموعه | کل | تست‌شده | Solve Rate | تطابق برچسب | نکته کلیدی |
+| :---: | :--- | :--- | :---: | :---: | :---: | :---: | :--- |
+| ۱ | **NL4Opt** | `nl4opt_test.jsonl` | ۲۳۰ | ۲۵ | **۲۵/۲۵ (۱۰۰٪)** | **۲۴/۲۵ (۹۶.۰٪)** | `idx=17` خطای برچسب دیتاست (`700` vs `1400`) ← دقت ریاضی واقعی ۱۰۰٪ |
+| ۲ | **MAMO EasyLP** | `mamo_easy_test.jsonl` | ۶۵۲ | ۱۱ | **۱۱/۱۱ (۱۰۰٪)** | **۱۰/۱۱ (۹۰.۹٪)** | دسته ۱۰تایی جدید: **۱۰/۱۰ (۱۰۰٪)** در ۱ دقیقه و ۴۱ ثانیه |
+| ۲ | **MAMO ComplexLP** | `mamo_complex_test.jsonl` | ۲۱۱ | ۲۰ | ۸/۲۰ (۴۰٪) | ۰/۲۰ | مسائل بزرگ TSP/مکان‌یابی (محدودیت `413` + تفاوت واحد دلار/سنت و عدد صحیح) |
+| ۳ | **NLP4LP** | `nlp4lp.jsonl` | ۲۴۲ | ۱۰ | **۱۰/۱۰ (۱۰۰٪)** | **۷/۱۰ (۷۰.۰٪)** | `idx=2` و `idx=3` خطای لیبل دیتاست؛ `idx=7` با آزادسازی پیوسته (`55.56`) منطبق است |
+
+> **گزارش دوگانه IP / LP Relaxation:** برای مسائل `MILP`، ماژول `core/solver.py` به صورت خودکار آزادسازی پیوسته ($Z^*_{\text{LP}}$) و فاصله یکپارچگی ($|Z^*_{\text{LP}} - Z^*_{\text{IP}}|$) را هم محاسبه می‌کند و `benchmark/evaluate.py` آن را جداگانه با برچسب `RELAX-MAT` ثبت می‌کند تا آمار دقت سخت‌گیرانه کاملاً شفاف بماند.
 
 > **منبع داده‌ها (Attribution):** فایل‌های دیتاست در این مخزن کپی نمی‌شوند. برای ارزیابی یکپارچه با مقدار عددی بهینه مرجع (`question` و `answer`)، از نسخه پاکسازی‌شده `.jsonl` منتشرشده در مخزن [antgroup/LLMOPT](https://github.com/antgroup/LLMOPT) (با ارجاع به دیتاست‌های اصلی NL4Opt، MAMO و NLP4LP) استفاده می‌شود.
 

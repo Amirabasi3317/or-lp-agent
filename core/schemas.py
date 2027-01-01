@@ -171,6 +171,14 @@ class SolutionReport(BaseModel):
     status: Literal["optimal", "infeasible", "unbounded", "error"]
     is_milp: bool = Field(default=False)
     objective_value: Optional[float] = None
+    lp_relaxation_objective: Optional[float] = Field(
+        default=None,
+        description="Optimal objective of the continuous LP relaxation (computed for MILPs).",
+    )
+    integrality_gap: Optional[float] = Field(
+        default=None,
+        description="Absolute gap |Z*_LP - Z*_IP| between LP relaxation and integer optimum.",
+    )
     variables: list[VariableSolution] = Field(default_factory=list)
     constraints: list[ConstraintSolution] = Field(default_factory=list)
     message: str = Field(default="")
