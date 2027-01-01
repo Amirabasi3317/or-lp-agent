@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 from core.schemas import LPModel, ValidationReport
 
-LP_SCHEMA_JSON = json.dumps(LPModel.model_json_schema(), ensure_ascii=False, indent=2)
+LP_SCHEMA_JSON = json.dumps(
+    LPModel.model_json_schema(), ensure_ascii=False, separators=(",", ":")
+)
 VALIDATION_SCHEMA_JSON = json.dumps(
-    ValidationReport.model_json_schema(), ensure_ascii=False, indent=2
+    ValidationReport.model_json_schema(), ensure_ascii=False, separators=(",", ":")
 )
 
 MODELER_SYSTEM_PROMPT = f"""You are an expert Operations Research (OR) and Linear Programming (LP) modeling agent.
@@ -16,7 +18,8 @@ Your task is to convert a natural-language optimization problem (in Persian or E
 
 Follow these modeling rules strictly:
 1. Language: Match the language of the user's problem statement (`"fa"` for Persian, `"en"` for English) for all titles, names, descriptions, assumptions, and ambiguities.
-2. Sets & Parameters: Extract index sets (if the problem is indexed) and all known numeric parameters with their units.
+2. Sets & Parameters: Extract index sets (if the problem is indexed) and key parameters with their units.
+   - **Keep JSON compact on large problems:** For large TSP, routing, facility-location, distribution, or matrix problems (>15 numeric entries), keep descriptions brief and summarize/omit repetitive individual entries in `parameters` (embed the exact numeric coefficients directly inside `objective.expression_plain` and `constraints[].expression_plain`). Always output `decision_variables`, `objective`, and `constraints` BEFORE `sets`/`parameters` so core fields are never truncated.
 3. Decision Variables: Define clear, unambiguous, EXPLICIT decision variables (e.g., `x_1`, `x_2`, `x_apples`, `x_oranges` — expand small/concrete problems into explicit scalar variables rather than abstract indexed `x_i` notation so a numerical solver can directly parse and solve them) with exact `var_type` (`"continuous"`, `"integer"`, or `"binary"`), `lower_bound` (use `0.0` for non-negative variables, `null` only if truly unrestricted in sign), `upper_bound`, and `unit`.
    - **Integer vs. Continuous rule:** Set `var_type: "integer"` whenever a variable counts **indivisible physical items or people** where fractional values are nonsensical (e.g., chairs, dressers, tables, furniture pieces, buses, cars, trucks, planes, machines, buildings, houses, workers, employees, nurses, doctors, pills/bottles/boxes/packages sold whole, animals, trips/batches). Use `"continuous"` ONLY for genuinely divisible quantities (e.g., kg/lb/grams of raw material or food, liters/gallons of liquid, hours, dollars/investments, percentages/fractions) or when the problem explicitly allows fractional units.
 4. Objective Function: Specify `"maximize"` or `"minimize"`, provide both clean LaTeX (`expression_latex`) and explicit plain algebraic form (`expression_plain` using ONLY numeric constants, explicit variable symbols from `decision_variables`, and `+`, `-`, `*`, `/`, e.g. `3*x_1 + 5*x_2`; never use `sum(...)` or undefined symbols in `expression_plain`). Must be strictly linear.
@@ -25,7 +28,7 @@ Follow these modeling rules strictly:
    - **Concrete numeric `expression_plain`:** Whenever numeric coefficients and RHS values are given in the problem, write `expression_plain` using the actual numeric values and concrete variable symbols (e.g., `90*x_1 + 20*x_2 + 40*x_3 >= 200`), NOT `sum(...)` or symbolic parameter placeholders like `a_{{i,1}}*x_1 >= b_i`.
    - Do NOT invent extra normalization constraints (such as `x_1 + x_2 = 1`) from wording that merely explains data units (e.g., "data is based on 1 ton per hr" or "per unit"). Only add a sum-to-1 or fixed-total constraint if the problem explicitly fixes total quantity or explicitly defines variables as proportions/ratios.
    - Do NOT duplicate simple variable non-negativity bounds (`x >= 0`) inside `constraints` if they are already captured in `decision_variables.lower_bound`, unless needed for clarity.
-6. Linearity & Units: Ensure every expression is strictly linear (no variable multiplication like `x1 * x2`, no division by variables, no powers). Ensure left-hand side and right-hand side units match.
+6. Linearity & Units: Ensure every expression is strictly linear (no variable multiplication like `x1 * x2`, no division by variables, no powers). Ensure left-hand side and right-hand side units match, and keep the objective function in the **exact unit requested or given in the problem** (e.g., do not convert cents to dollars if costs are given in cents).
 7. Multi-Period & Shift-Scheduling Accuracy:
    - For multi-period investment/inventory problems, balance inflows and outflows at every period and include ONLY cash/investments that mature at or before the end of the planning horizon in the objective (never omit maturing proceeds or double-count reinvested funds).
    - For shift-scheduling problems, verify each shift's exact active interval `[start, start + duration)` (including shortened end-of-day shifts) and include a shift variable in period `t` if and only if period `t` falls inside that active interval.

@@ -102,11 +102,11 @@ class LPModel(BaseModel):
     problem_summary: str = Field(
         ..., description="Brief summary of the optimization problem."
     )
-    sets: list[SetDefinition] = Field(default_factory=list)
-    parameters: list[Parameter] = Field(default_factory=list)
     decision_variables: list[DecisionVariable] = Field(..., min_length=1)
     objective: ObjectiveFunction
     constraints: list[Constraint] = Field(default_factory=list)
+    sets: list[SetDefinition] = Field(default_factory=list)
+    parameters: list[Parameter] = Field(default_factory=list)
     assumptions: list[str] = Field(
         default_factory=list,
         description="Explicit modeling assumptions made.",
